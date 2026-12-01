@@ -98,7 +98,7 @@ varying vec3 vNormal;
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
-  vNormal = mat3(modelMatrix) * normal;
+  vNormal = transpose(mat3(viewMatrix)) * (normalMatrix * normal);
   vec4 mvPosition = viewMatrix * world;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -200,14 +200,24 @@ ${GARDEN_SKY_GLSL}
 ${GARDEN_NOISE_GLSL}
 #include <fog_pars_fragment>
 vec3 srgbToLinearApprox(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
+// Broaden sub-pixel glints while preserving their energy instead of blinking between pixels.
+float gardenWaterGlint(float alignment, float sharpness) {
+  float filtered = sharpness / (1.0 + sharpness * fwidth(alignment) * 2.0);
+  return pow(clamp(alignment, 0.0, 1.0), filtered) * filtered / sharpness;
+}
 void main() {
   vec2 p = vWorld.xz;
+  float pixelWorld = max(length(dFdx(p)), length(dFdy(p)));
+  float fineWater = 1.0 - smoothstep(0.06, 0.3, pixelWorld);
+  float rainDetail = 1.0 - smoothstep(0.025, 0.12, pixelWorld);
+  float wakeDetail = 1.0 - smoothstep(0.06, 0.28, pixelWorld);
   vec2 luv = (p - uLakeRect.xy) * uLakeRect.zw;
   float shore = (texture2D(uLake, luv).r - 0.5) * 12.0;
   if (shore > 1.4) discard;
   // 잔물결: 느린 두 파동 + 미세한 노이즈
   vec2 slope = vec2(cos(p.x * 0.9 + p.y * 0.35 + uTime * 0.5), sin(p.y * 0.8 - p.x * 0.3 + uTime * 0.42)) * 0.004;
-  slope += (vec2(gardenNoise(p * 1.7 + uTime * 0.12), gardenNoise(p * 1.7 + 5.0 - uTime * 0.1)) - 0.5) * 0.006;
+  slope *= 1.0 - smoothstep(0.5, 2.4, pixelWorld);
+  slope += (vec2(gardenNoise(p * 1.7 + uTime * 0.12), gardenNoise(p * 1.7 + 5.0 - uTime * 0.1)) - 0.5) * 0.006 * fineWater;
   float rings = 0.0;
   if (uRain > 0.01) {
     vec2 cell = floor(p / 0.85);
@@ -220,7 +230,7 @@ void main() {
       vec2 delta = p - centre;
       float d = length(delta);
       float wave = d - age * 0.55;
-      float env = exp(-wave * wave * 60.0) * (1.0 - age) * step(d, 0.7) * uRain;
+      float env = exp(-wave * wave * 60.0) * (1.0 - age) * (1.0 - smoothstep(0.58, 0.7, d)) * uRain * rainDetail;
       slope += delta / max(d, 0.03) * cos(wave * 40.0) * env * 0.05;
       rings += env * 0.06;
     }
@@ -233,7 +243,7 @@ void main() {
       vec2 delta = p - ripple.xy;
       float distance = length(delta);
       float wave = distance - age * 0.9;
-      float envelope = exp(-wave * wave / 0.06) * (1.0 - smoothstep(0.2, 4.0, age)) * smoothstep(0.0, 0.12, age) * ripple.w;
+      float envelope = exp(-wave * wave / 0.06) * (1.0 - smoothstep(0.2, 4.0, age)) * smoothstep(0.0, 0.12, age) * ripple.w * wakeDetail;
       slope += delta / max(distance, 0.035) * cos(wave * 16.0) * envelope * 0.02;
       rings += envelope * 0.02;
     }
@@ -246,22 +256,30 @@ void main() {
   if (uReflect > 0.0) {
     vec4 proj = vReflectUv;
     proj.xy += slope * proj.w * 0.45;
-    vec4 rt = texture2DProj(uReflection, proj);
-    reflection = mix(skyRef, rt.rgb, clamp(rt.a, 0.0, 1.0) * uReflect);
+    vec2 reflectUv = proj.xy / max(proj.w, 0.0001);
+    float edge = min(min(reflectUv.x, 1.0 - reflectUv.x), min(reflectUv.y, 1.0 - reflectUv.y));
+    float coverage = smoothstep(0.0, 0.02, edge) * step(0.0001, proj.w);
+    // A displaced ray outside the capture returns to the same sky; it never stretches an edge pixel.
+    vec4 rt = texture2D(uReflection, clamp(reflectUv, vec2(0.001), vec2(0.999)));
+    reflection = mix(skyRef, rt.rgb, clamp(rt.a, 0.0, 1.0) * uReflect * coverage);
   }
   float facing = clamp(dot(-incoming, normal), 0.0, 1.0);
-  float fresnel = pow(1.0 - facing, 4.0);
+  float fresnel = pow(1.0 - facing, 5.0);
   float depth = clamp(-shore / 7.0, 0.0, 1.0);
   vec3 waterLight = mix(vec3(0.88, 0.96, 1.0), vec3(0.035, 0.065, 0.115), uNight);
   vec3 litShore = uJadeShore * waterLight;
   vec3 body = mix(litShore, mix(uJade, uJadeDeep, depth) * waterLight, 1.0 - smoothstep(-1.6, -0.2, shore));
   float reflectAmount = mix(0.56, 0.94, fresnel) * mix(1.0, 0.8, uRain);
   vec3 color = mix(body, reflection, reflectAmount);
-  // 해·달의 긴 반짝임
+  // Catch-light follows the visible sun and the garden sky's softly placed moon.
   vec3 sunDir = normalize(uSun);
-  float glint = pow(max(dot(reflected, sunDir), 0.0), 320.0) * step(0.0, uSun.y);
-  color += srgbToLinearApprox(uSunColor) * glint * 0.5 * (1.0 - uRain * 0.6);
-  color += vec3(0.5, 0.6, 0.65) * rings * mix(0.5, 0.25, uNight);
+  float sunGlint = gardenWaterGlint(dot(reflected, sunDir), 520.0) * 0.36
+    + gardenWaterGlint(dot(reflected, sunDir), 85.0) * 0.035;
+  vec3 moonDir = normalize(vec3(-0.46 + 0.08 * uMoon.x, 0.3 + 0.08 * max(0.0, uMoon.y), 1.0));
+  float moonGlint = gardenWaterGlint(dot(reflected, moonDir), 420.0) * uNight;
+  color += (srgbToLinearApprox(uSunColor) * sunGlint * smoothstep(-0.025, 0.05, uSun.y)
+    + vec3(0.42, 0.56, 0.78) * moonGlint * 0.045) * (1.0 - uRain * 0.65);
+  color += vec3(0.5, 0.6, 0.65) * min(rings, 0.12) * mix(0.5, 0.25, uNight);
   color = mix(color, litShore, smoothstep(-1.2, 0.25, shore) * 0.18);
   gl_FragColor = vec4(color, 1.0);
   #include <tonemapping_fragment>
@@ -514,7 +532,7 @@ varying vec3 vNormal;
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
-  vNormal = mat3(modelMatrix) * normal;
+  vNormal = transpose(mat3(viewMatrix)) * (normalMatrix * normal);
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
 export const GARDEN_GLASS_FRAG = `

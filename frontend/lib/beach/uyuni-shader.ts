@@ -178,23 +178,33 @@ vec2 uyuniStepWave(float distance, float age, float strength, float closeView) {
   return vec2(crest * envelope * mix(0.008, 0.0065, closeView), envelope * mix(0.025, 0.04, closeView) * light);
 }
 
+float uyuniWaterGlint(float alignment, float sharpness) {
+  float filtered = sharpness / (1.0 + sharpness * fwidth(alignment) * 2.0);
+  return pow(clamp(alignment, 0.0, 1.0), filtered) * filtered / sharpness;
+}
+
 void main() {
   vec2 p = vWorld.xz;
+  // Fade wavelengths smaller than a screen pixel, preserving the detailed nearby mirror.
+  float pixelWorld = max(length(dFdx(p)), length(dFdy(p)));
+  float waterDetail = 1.0 - smoothstep(0.08, 0.38, pixelWorld);
+  float wakeDetail = 1.0 - smoothstep(0.045, 0.23, pixelWorld);
   float dry = 1.0 - smoothstep(${UYUNI_SURFACE.dryRadius}, ${UYUNI_SURFACE.wetRadius},
     length(p - vec2(${UYUNI_SURFACE.islandX}.0, ${UYUNI_SURFACE.islandZ}.0)));
   // Millimetric undulations, not ocean waves: keep the galaxy legible at our feet.
   vec2 slope = vec2(cos(p.x * 0.7 + p.y * 0.31 + uTime * 0.24),
-    sin(p.y * 0.65 - p.x * 0.23 + uTime * 0.19)) * 0.00065 * uWaveScale;
+    sin(p.y * 0.65 - p.x * 0.23 + uTime * 0.19)) * 0.00065 * uWaveScale
+    * (1.0 - smoothstep(0.5, 2.4, pixelWorld));
   float closeWater = 1.0 - smoothstep(2.0, 7.0, length(p - uCamPos.xz));
   if (uFirstPersonWater > 0.0 && closeWater > 0.0) {
     // Keep distant stars perfectly calm; only nearby shallow water rolls.
     slope += vec2(cos(p.x * 2.3 + p.y * 1.2 - uTime * 1.1),
       sin(p.y * 2.1 - p.x * 0.9 + uTime * 0.93))
-      * 0.0013 * uFirstPersonWater * closeWater * (0.35 + uWalkWake * 0.65) * uWaveScale;
+      * 0.0013 * uFirstPersonWater * closeWater * (0.35 + uWalkWake * 0.65) * uWaveScale * waterDetail;
     vec2 ahead = p - uWalker - uWalkDirection * 0.9;
     float reach = length(ahead);
     float wake = (1.0 - smoothstep(0.65, 4.5, reach)) * uWalkWake * uFirstPersonWater * closeWater;
-    slope += ahead / max(reach, 0.12) * sin(reach * 8.5 - uTime * 4.2) * 0.0025 * wake * uWaveScale;
+    slope += ahead / max(reach, 0.12) * sin(reach * 8.5 - uTime * 4.2) * 0.0025 * wake * uWaveScale * waterDetail;
   }
   float rings = 0.0;
   for (int i = 0; i < ${UYUNI_SURFACE.rippleCount}; i++) {
@@ -205,7 +215,7 @@ void main() {
       vec2 delta = p - ripple.xy;
       float distance = length(delta);
       vec2 wave = uyuniStepWave(distance, age, ripple.w, uFirstPersonWater);
-      float nearby = mix(1.0, closeWater, uFirstPersonWater);
+      float nearby = mix(1.0, closeWater, uFirstPersonWater) * wakeDetail;
       slope += delta / max(distance, 0.035) * wave.x * nearby;
       rings += wave.y * nearby;
     }
@@ -232,6 +242,10 @@ void main() {
   // reflections. Clamp overlapping wakes so they never turn into white foam.
   ringGlint = mix(ringGlint, min(rings * mix(0.45, 0.38, night), 0.016), uFirstPersonWater);
   color += vec3(0.35, 0.43, 0.55) * ringGlint * (1.0 - dry);
+  // A very small daylight sheen leaves the night galaxy and its reflection balance untouched.
+  float sunGlint = uyuniWaterGlint(dot(reflect(incoming, normal), normalize(uSun)), 680.0);
+  color += uSunColor * sunGlint * 0.045 * (1.0 - mirrorNight)
+    * smoothstep(-0.025, 0.05, uSun.y) * (1.0 - dry);
   color = uyuniWaterHorizon(color, incoming, night);
   gl_FragColor = vec4(color, 1.0);
 }

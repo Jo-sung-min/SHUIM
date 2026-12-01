@@ -120,7 +120,9 @@ varying vec3 vNormal;
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
   vWorld = world.xyz;
-  vNormal = mat3(modelMatrix) * normal;
+  // normalMatrix is the inverse transpose of model-view: preserve sloped ground
+  // lighting even when its mesh is scaled differently along each axis.
+  vNormal = transpose(mat3(viewMatrix)) * (normalMatrix * normal);
   vec4 mvPosition = viewMatrix * world;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -236,7 +238,14 @@ void main() {
   vec3 world = vec3(aStalk.x + position.x * aStalk.w + sway + aSeed.w * h * aStalk.z,
     aGround - 0.15 + h * aStalk.z, aStalk.y + position.z * aStalk.w + sway * 0.6);
   vWorld = world;
-  vNormal = normal;
+  // The bent stalk has a sheared, non-uniform Jacobian. Transform its normal
+  // with the inverse transpose of that same bend, rather than an upright tube.
+  float bendSlope = 2.0 * h * uSway * (sin(uTime * 0.7 + aSeed.x) * 0.22 + sin(uTime * 1.9 + aSeed.x * 1.7) * 0.04);
+  float radius = max(aStalk.w, 0.0001), height = max(aStalk.z, 0.0001);
+  vec2 radialNormal = normal.xz / radius;
+  vNormal = normalize(vec3(radialNormal.x,
+    (normal.y - (bendSlope + aSeed.w * height) * radialNormal.x - bendSlope * 0.6 * radialNormal.y) / height,
+    radialNormal.y));
   vHeight01 = h;
   vTint = aSeed.y;
   vAlong = h * aStalk.z;
@@ -258,14 +267,23 @@ ${BAMBOO_LIGHT_GLSL}
 #include <fog_pars_fragment>
 void main() {
   float node = fract(vAlong / 0.46);
-  float ring = 1.0 - smoothstep(0.03, 0.07, min(node, 1.0 - node));
+  float nodeFootprint = fwidth(vAlong / 0.46);
+  float nodeAA = max(0.008, nodeFootprint * 0.5);
+  float nodeDetail = 1.0 - smoothstep(0.15, 0.55, nodeFootprint);
+  float ring = mix(0.10, 1.0 - smoothstep(max(0.0, 0.03 - nodeAA), 0.07 + nodeAA, min(node, 1.0 - node)), nodeDetail);
   float ridge = smoothstep(0.07, 0.1, node) * (1.0 - smoothstep(0.1, 0.16, node));
   vec3 base = mix(uStalkBase, uStalkTop, smoothstep(0.08, 0.92, vHeight01));
   base = mix(base, uStalkWarm, vTint * 0.4);
-  base *= 1.0 - ring * 0.5 + ridge * 0.12;
-  float grain = 0.94 + 0.06 * sin(vNormal.x * 34.0 + vNormal.z * 21.0 + vTint * 20.0);
+  base *= 1.0 - ring * 0.5 + ridge * 0.12 * nodeDetail;
+  float grainPhase = vNormal.x * 34.0 + vNormal.z * 21.0 + vTint * 20.0;
+  float grain = 0.94 + 0.06 * sin(grainPhase) * (1.0 - smoothstep(0.7, 2.8, fwidth(grainPhase)));
   vec3 normal = normalize(vNormal);
   vec3 color = base * grain * bambooLight(vWorld, normal, 0.85);
+  // Bamboo's waxy skin catches a broad, quiet highlight along the actual bend.
+  vec3 viewDir = normalize(cameraPosition - vWorld);
+  vec3 halfVector = normalize(uSunDir + viewDir + vec3(0.0, 0.0001, 0.0));
+  float sheen = pow(max(dot(normal, halfVector), 0.0), 24.0);
+  color += uSunColor * sheen * 0.075 * max(dot(normal, uSunDir), 0.0);
   gl_FragColor = vec4(color, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

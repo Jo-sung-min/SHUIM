@@ -87,3 +87,26 @@ test("disposing water releases only its own resources and is safe twice", () => 
   assert.equal(materialDisposals, 1);
   assert.equal(geometryDisposals, 1);
 });
+
+test("near-water reflection follows the live sky palette without owning its shared uniforms", () => {
+  const scene = new THREE.Scene(), photo = new THREE.Texture();
+  const skyUniforms = {
+    uSkyTop: { value: new THREE.Vector3(0.25, 0.48, 0.72) },
+    uSkyHorizon: { value: new THREE.Vector3(0.6, 0.75, 0.8) },
+  };
+  const water = new BeachUltraSea({}, scene, {
+    photo, photoTint: { value: new THREE.Vector3(1, 1, 1) },
+    tier: "mobile", skyFragment: "", skyUniforms,
+  });
+  assert.equal(water.surface.uniforms.uSkyTop, skyUniforms.uSkyTop);
+  assert.equal(water.surface.uniforms.uSkyHorizon, skyUniforms.uSkyHorizon);
+  // Both in-place daylight updates and replacement palettes reach the same material.
+  skyUniforms.uSkyTop.value.set(0.01, 0.02, 0.06);
+  skyUniforms.uSkyHorizon.value = new THREE.Vector3(0.04, 0.05, 0.09);
+  assert.deepEqual(water.surface.uniforms.uSkyTop.value.toArray(), [0.01, 0.02, 0.06]);
+  assert.equal(water.surface.uniforms.uSkyHorizon.value, skyUniforms.uSkyHorizon.value);
+  assert.equal(scene.children.length, 1);
+  water.dispose();
+  assert.deepEqual(skyUniforms.uSkyTop.value.toArray(), [0.01, 0.02, 0.06]);
+  photo.dispose();
+});

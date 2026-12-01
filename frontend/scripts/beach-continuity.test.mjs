@@ -224,7 +224,10 @@ test("confirmed rest keeps the chosen star or bed view, and only that server cla
 
 test("an unshared sofa returns to its safe approach when the same visitor reconnects", () => {
   const { engine } = fixture("uyuni"), seat = UYUNI_HOTEL_SEATS[0];
-  Object.assign(engine.self, { x: seat.x + 1.2, z: seat.z }); const before = { x: engine.self.x, z: engine.self.z };
+  // Start at a real walking approach outside the sofa's collision clearance.
+  const before = { x: seat.x + 1.6, z: seat.z };
+  assert.deepEqual(Array.from(navigation.resolveWalls(before.x, before.z, UYUNI_HOTEL_COLLIDERS)), [before.x, before.z]);
+  Object.assign(engine.self, before);
   engine.toggleRest(); assert.ok(engine.restSeat);
   engine.restoreVisit({ x: 0, z: 3, yaw: 0 }, undefined, undefined, true);
   assert.equal(engine.restSeat, null); close(engine.self.x, before.x); close(engine.self.z, before.z);

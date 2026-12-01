@@ -56,6 +56,7 @@ ${HORIZON_MELT}
 uniform sampler2D uPhoto;
 uniform vec3 uPhotoTint;
 uniform vec3 uSkyHorizon;
+uniform vec3 uSkyTop;
 uniform vec3 uSun;
 uniform vec3 uSunColor;
 uniform vec3 uLightDir;
@@ -81,12 +82,24 @@ void main() {
   vec3 col = mix(vec3(0.25, 0.55, 0.56), vec3(0.10, 0.27, 0.32), smoothstep(0.10, 3.0, depth)) * uPhotoTint;
   float alpha = (1.0 - exp(-depth * 0.58)) * 0.86;
   alpha = mix(alpha, 0.94, grazing * smoothstep(0.0, 0.35, depth));
+  // A sky-colour reflection at grazing angles gives the surface a glassy skin
+  // while retaining the visible sand/feet below. No extra reflection render.
+  vec3 reflected = reflect(-V, n);
+  vec3 skyReflection = mix(uSkyHorizon, uSkyTop, smoothstep(0.02, 0.75, max(reflected.y, 0.0)));
+  float waterFresnel = 0.02 + 0.98 * grazing;
+  col = mix(col, skyReflection, waterFresnel * 0.46);
   vec3 H = normalize(uLightDir + V);
-  col += uLightColor * pow(max(dot(n, H), 0.0), 100.0) * 0.18 * smoothstep(0.0, 0.15, uLightDir.y);
+  float slopeFootprint = max(dot(dFdx(n), dFdx(n)), dot(dFdy(n), dFdy(n)));
+  float glintPower = 100.0 / (1.0 + 180.0 * slopeFootprint);
+  float nh = max(dot(n, H), 0.0);
+  col += uLightColor * (pow(nh, glintPower) * (glintPower / 100.0) * 0.18 + pow(nh, 18.0) * 0.025)
+    * smoothstep(0.0, 0.15, uLightDir.y);
   // An irregular thin lace follows the moving waterline, without a foam texture.
-  float lace = 0.55 + 0.25 * sin(p.x * 8.5 + p.y * 3.2 + uTime * 0.47)
-    + 0.20 * sin(p.x * 15.1 - p.y * 5.4 - uTime * 0.63);
-  float foam = (1.0 - smoothstep(0.0, 0.08, depth)) * smoothstep(0.25, 0.78, lace) * 0.42;
+  vec2 lacePhase = vec2(p.x * 8.5 + p.y * 3.2 + uTime * 0.47, p.x * 15.1 - p.y * 5.4 - uTime * 0.63);
+  vec2 laceDetail = vec2(1.0) - smoothstep(vec2(0.7), vec2(2.8), fwidth(lacePhase));
+  float lace = 0.55 + dot(sin(lacePhase) * laceDetail, vec2(0.25, 0.20));
+  float shoreAA = min(0.05, fwidth(depth));
+  float foam = (1.0 - smoothstep(0.0, 0.08 + shoreAA, depth)) * smoothstep(0.25, 0.78, lace) * 0.42;
   col = mix(col, vec3(0.80, 0.85, 0.82) * uPhotoTint, foam);
   alpha = max(alpha, foam * 0.65);
   vec3 viewDir = -V;
@@ -151,6 +164,7 @@ export class BeachUltraSea {
       uPhoto: { value: opts.photo }, uPhotoTint: opts.photoTint,
       uLightDir: { value: new THREE.Vector3(0, 1, 0) }, uLightColor: { value: new THREE.Vector3(1, 1, 1) },
       uSkyHorizon: opts.skyUniforms.uSkyHorizon ?? { value: new THREE.Vector3(0.6, 0.75, 0.8) },
+      uSkyTop: opts.skyUniforms.uSkyTop ?? { value: new THREE.Vector3(0.25, 0.48, 0.72) },
       uSun: opts.skyUniforms.uSun ?? { value: new THREE.Vector3(0, 1, 0) },
       uSunColor: opts.skyUniforms.uSunColor ?? { value: new THREE.Vector3(1, 1, 1) },
       uLantern: opts.skyUniforms.uLantern ?? { value: 0 }, uDeepNight: opts.skyUniforms.uDeepNight ?? { value: 0 },
@@ -220,7 +234,8 @@ export const SAND_SHORE_CAUSTICS = /* glsl */ `
     vec2 coastP = vCoastWorld.xz;
     float coastPattern = sin(coastP.x * 2.1 + coastP.y * 0.9 + uTime * 0.38)
       * sin(coastP.y * 2.3 - coastP.x * 0.7 - uTime * 0.31);
-    float coastLight = pow(max(coastPattern, 0.0), 4.0) * 0.16
+    float coastDetail = 1.0 - smoothstep(0.25, 1.0, max(length(dFdx(coastP)), length(dFdy(coastP))));
+    float coastLight = pow(max(coastPattern, 0.0), 4.0) * 0.16 * coastDetail
       * smoothstep(0.0, 0.18, coastDepth) * exp(-coastDepth * 0.5) * smoothstep(0.02, 0.3, uSunDirT.y);
     reflectedLight.directDiffuse *= 1.0 + coastLight;
   }

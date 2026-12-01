@@ -4,6 +4,16 @@ import { BAIKAL_CABIN, BAIKAL_CABINS, BAIKAL_COZY_PER_ROOM, BAIKAL_COZY_ROOMS, B
 
 const glslFloat = (value: number) => Number.isInteger(value) ? `${value}.0` : `${value}`;
 
+/** Inverse-transpose direction without a matrix inverse, including scaled instances and mirrored parents. */
+const WORLD_NORMAL = `
+vec3 baikalWorldNormal(mat4 transform, vec3 localNormal) {
+  vec3 a = transform[0].xyz, b = transform[1].xyz, c = transform[2].xyz;
+  vec3 cofactor = mat3(cross(b, c), cross(c, a), cross(a, b)) * localNormal;
+  cofactor *= dot(a, cross(b, c)) < 0.0 ? -1.0 : 1.0;
+  return cofactor * inversesqrt(max(dot(cofactor, cofactor), 1e-12));
+}
+`;
+
 /**
  * Everything cold shares one uniform set: the sky palette (reflections), the storm, fog, and the warm light spilling
  * from the cabin's glass wall. Like the Uyuni mirror these shaders are not tone mapped and write sRGB values directly,
@@ -98,7 +108,7 @@ vec2 iceHash2(vec2 p) {
   return fract(sin(p) * 43758.5453);
 }
 // Voronoi cell borders: F2 - F1 with a touch of Chebyshev distance keeps the cracks angular rather than round.
-float iceCracks(vec2 p, float width) {
+float iceCracks(vec2 p, float width, float footprint) {
   vec2 i = floor(p), f = fract(p);
   float f1 = 8.0, f2 = 8.0;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
@@ -108,9 +118,15 @@ float iceCracks(vec2 p, float width) {
     float d = mix(dot(r, r), cheb * cheb, 0.35);
     if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) { f2 = d; }
   }
-  return 1.0 - smoothstep(0.0, width, sqrt(f2) - sqrt(f1));
+  float aa = max(footprint, 0.001);
+  return (1.0 - smoothstep(-aa, width + aa, sqrt(f2) - sqrt(f1))) * min(1.0, width / aa);
 }
-float ignNoise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+// Broaden sub-pixel highlights while conserving their peak energy. The same
+// footprint treatment keeps both the lake and chipped blocks from flashing white.
+float filteredIceSpecular(float alignment, float sharpness, float variance) {
+  float filtered = sharpness / (1.0 + sharpness * max(variance, 0.0));
+  return pow(clamp(alignment, 0.0, 1.0), filtered) * filtered / sharpness;
+}
 float frostNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(iceHash2(i).x, iceHash2(i + vec2(1.0, 0.0)).x, f.x), mix(iceHash2(i + vec2(0.0, 1.0)).x, iceHash2(i + vec2(1.0, 1.0)).x, f.x), f.y);
@@ -147,6 +163,7 @@ attribute float aLift;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying float vLift;
+${WORLD_NORMAL}
 void main() {
   mat4 m = modelMatrix;
   #ifdef USE_INSTANCING
@@ -154,7 +171,7 @@ void main() {
   #endif
   vLift = aLift;
   vec4 world = m * vec4(position, 1.0);
-  vWorld = world.xyz; vNormal = normalize(mat3(m) * (normal / vec3(dot(m[0].xyz, m[0].xyz), dot(m[1].xyz, m[1].xyz), dot(m[2].xyz, m[2].xyz))));
+  vWorld = world.xyz; vNormal = baikalWorldNormal(m, normal);
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
 const ICE_FRAG = `
@@ -201,7 +218,9 @@ vec3 iceInterior(vec2 p, vec3 v, float dist, float footprint, vec3 light, vec3 b
   float dz = ICE_THICKNESS / float(steps);
   float stride = max(footprint, length(lateral) * dz * 0.68);
   float lod = iceLod(stride, ICE_TILE), macroLod = iceLod(stride, ICE_MACRO);
-  float jitter = mix(0.5, ignNoise(gl_FragCoord.xy), near);
+  // The sample phase belongs to the ice, not the display: looking around must
+  // not drag a screen-fixed noise veil over the photographed fracture sheets.
+  float jitter = mix(0.5, 0.35 + frostNoise(p * 3.7) * 0.3, near);
   vec3 gathered = vec3(0.0);
   float through = 1.0;
   for (int i = 0; i < steps; i++) {
@@ -231,7 +250,10 @@ vec3 iceInterior(vec2 p, vec3 v, float dist, float footprint, vec3 light, vec3 b
       float radius = (0.045 + column.y * 0.17) * (0.35 + breathe * 0.65) * (own.x > 0.2 ? 1.0 : 0.0);
       if (radius <= 0.0) continue;
       float d = length(q - (cell + 0.22 + column.yx * 0.56)) / radius;
-      float disc = 1.0 - smoothstep(0.8, 1.0, d);
+      float pixelRadius = footprint * 2.7;
+      float aa = clamp(pixelRadius / max(radius, 0.001), 0.025, 0.8);
+      float resolved = 1.0 - smoothstep(0.7, 2.0, pixelRadius / max(radius, 0.001));
+      float disc = (1.0 - smoothstep(0.8 - aa, 1.0 + aa, d)) * resolved;
       if (disc <= 0.0) continue;
       float rim = smoothstep(0.42, 0.96, d) * disc;
       float dome = pow(max(0.0, 1.0 - d * d), 2.0);
@@ -270,7 +292,7 @@ void main() {
   vec3 gn = normalize(vNormal);
   float night = smoothstep(0.25, 0.95, uStars);
   float storm = clamp(uStorm, 0.0, 1.0);
-  float footprint = max(length(dFdx(p)), length(dFdy(p)));
+  float footprint = max(max(length(dFdx(p)), length(dFdy(p))), 0.0001);
   // Wind-laid snow: long streaks along the gusts, softly warped, with thin dust feathering out over the bare ice.
   vec2 wind = normalize(vec2(-0.96, -0.28)), across = vec2(-wind.y, wind.x);
   float n1 = beachSkyNoise(p * 0.04), n2 = beachSkyNoise(p * 0.13 + 7.0);
@@ -287,8 +309,9 @@ void main() {
       crust = max(crust, smoothstep(0.4, 0.5, tail)); dust = max(dust, smoothstep(0.2, 0.42, tail));
     }
   }
-  float speck = beachSkyNoise(p * 7.3) * 0.6 + beachSkyNoise(p * 23.0 + 1.3) * 0.4;
-  float snow = max(crust, dust * smoothstep(0.62, 0.24, 1.0 - speck) * 0.72);
+  float fineDetail = 1.0 - smoothstep(0.012, 0.08, footprint);
+  float speck = mix(0.5, beachSkyNoise(p * 7.3) * 0.6 + beachSkyNoise(p * 23.0 + 1.3) * 0.4, fineDetail);
+  float snow = max(crust, dust * smoothstep(0.38, 0.76, speck) * 0.72);
   snow = max(snow, vLift);
   // Bare ice is wind-polished almost flat; snow keeps its own small dunes.
   vec2 slope = (vec2(beachSkyNoise(p * 1.7), beachSkyNoise(p * 1.7 + 3.1)) - 0.5) * 0.026
@@ -300,7 +323,7 @@ void main() {
     float h = dot(snowPhoto, vec3(0.3333));
     float hx = pow(texture2D(uSnowPhoto, uv + vec2(0.002, 0.0)).r, 1.0 / 2.2);
     float hz = pow(texture2D(uSnowPhoto, uv + vec2(0.0, 0.002)).r, 1.0 / 2.2);
-    slope += vec2(h - hx, h - hz) * 2.0 * snow * (1.0 - smoothstep(12.0, 45.0, dist));
+    slope += vec2(h - hx, h - hz) * 2.0 * snow * (1.0 - smoothstep(12.0, 45.0, dist)) * fineDetail;
   }
   // Surface cracks are hairline grooves: they catch the light and hold a little rime.
   float surfaceCrack = 0.0, rime = 0.0;
@@ -317,6 +340,8 @@ void main() {
     rime = surfaceCrack * smoothstep(0.32, 0.62, frostNoise(p * 2.1 + 5.3));
   }
   vec3 n = normalize(gn + vec3(-slope.x, 0.0, -slope.y));
+  vec3 normalDx = dFdx(n), normalDy = dFdy(n);
+  float normalVariance = dot(normalDx, normalDx) + dot(normalDy, normalDy);
   float facing = clamp(dot(v, n), 0.0, 1.0);
   float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
   vec3 refl = reflect(-v, n); refl.y = max(refl.y, 0.02);
@@ -343,8 +368,8 @@ void main() {
       }
       body = mix(deep, far * mix(0.34, 0.92, sunUp) + deep * 0.5, 0.86);
     } else {
-      float c0 = iceCracks((p - vp * 0.12) * 0.55, 0.06);
-      float c1 = iceCracks((p - vp * 0.42) * 0.8 + 17.0, 0.075) * 0.6;
+      float c0 = iceCracks((p - vp * 0.12) * 0.55, 0.06, footprint * 0.55);
+      float c1 = iceCracks((p - vp * 0.42) * 0.8 + 17.0, 0.075, footprint * 0.8) * 0.6;
       body += (vec3(0.62, 0.88, 0.92) * c0 + vec3(0.45, 0.78, 0.85) * c1 * (1.0 - c0 * 0.6)) * (0.35 + 0.12 * sunUp);
     }
     float clarity = 1.0;
@@ -354,7 +379,7 @@ void main() {
     iceColor = mix(inside, skyRef, clamp(fresnel + mix(0.06, 0.02, sunUp), 0.0, 1.0));
     // Glassy highlights: sun or moon on the polished sheet, sparkle at the frost in the cracks.
     vec3 h = normalize(v + sunDir);
-    float glaze = pow(max(dot(n, h), 0.0), 1500.0) * 2.2 + pow(max(dot(n, h), 0.0), 120.0) * 0.08;
+    float glaze = filteredIceSpecular(dot(n, h), 1500.0, normalVariance) * 1.25 + filteredIceSpecular(dot(n, h), 120.0, normalVariance) * 0.08;
     iceColor += sunCol * glaze * sunStrength * (1.0 - storm * 0.7);
     // Windows lie on the ice as a real reflection; roughness grows where snow dust scatters it.
     iceColor += cabinReflection(vWorld, normalize(reflect(-v, n)), 0.012 + dust * 0.04) * (0.08 + fresnel * 0.92) * 1.15;
@@ -367,8 +392,14 @@ void main() {
   float lip = smoothstep(0.0, 0.5, snow) * (1.0 - smoothstep(0.5, 1.0, snow)) * (1.0 - vLift);
   snowBase *= 1.0 - lip * 0.28;
   vec3 snowColor = snowBase * (skyAmb * 0.72 + sunCol * sunStrength * (0.16 + 0.40 * wrap) + vec3(0.075, 0.095, 0.14) * night);
-  float grains = pow(beachSkyHash(floor(p * 58.0)), 70.0);
-  float glint = grains * sunStrength * (1.0 - smoothstep(6.0, 34.0, dist)) * (0.3 + 0.7 * pow(max(dot(normalize(reflect(-v, n)), sunDir), 0.0), 6.0));
+  // Sparse crystals are anchored to the snow. Their edges soften at pixel size,
+  // then disappear before becoming the noisy checkerboard of an unresolved grid.
+  vec2 grainSite = p * 58.0;
+  float grainFootprint = footprint * 58.0;
+  float grainFade = (1.0 - smoothstep(0.22, 0.85, grainFootprint)) * (1.0 - smoothstep(6.0, 24.0, dist));
+  float grainEdge = 1.0 - smoothstep(0.08, 0.26 + min(grainFootprint * 0.25, 0.12), length(fract(grainSite) - 0.5));
+  float grains = pow(beachSkyHash(floor(grainSite)), 70.0) * grainEdge * grainFade;
+  float glint = grains * sunStrength * (uLayers > 2.5 ? 0.75 : 0.5) * (0.3 + 0.7 * pow(max(dot(normalize(reflect(-v, n)), sunDir), 0.0), 6.0));
   snowColor += vec3(glint * mix(0.9, 0.5, night));
   vec3 color = mix(iceColor, snowColor, snow);
   float warm = cabinGlow(p);
@@ -409,13 +440,14 @@ varying float vThick;
 varying vec4 vInst;
 varying vec3 vBary;
 varying vec3 vCrease;
+${WORLD_NORMAL}
 void main() {
   mat4 m = modelMatrix;
   #ifdef USE_INSTANCING
   m = m * instanceMatrix;
   #endif
   vec4 world = m * vec4(position, 1.0);
-  vWorld = world.xyz; vNormal = normalize(mat3(m) * (normal / vec3(dot(m[0].xyz, m[0].xyz), dot(m[1].xyz, m[1].xyz), dot(m[2].xyz, m[2].xyz)))); vLocal = position; vThick = aThick; vInst = aInst;
+  vWorld = world.xyz; vNormal = baikalWorldNormal(m, normal); vLocal = position; vThick = aThick; vInst = aInst;
   vBary = aBary; vCrease = aCrease;
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
@@ -451,6 +483,7 @@ void main() {
   vec3 toCam = cameraPosition - vWorld;
   float dist = max(length(toCam), 0.001);
   vec3 v = toCam / dist;
+  float footprint = max(length(dFdx(vWorld)), length(dFdy(vWorld)));
   float night = smoothstep(0.25, 0.95, uStars);
   float storm = clamp(uStorm, 0.0, 1.0);
   vec3 L = normalize(uSun.y > 0.0 ? uSun : uMoon);
@@ -458,16 +491,22 @@ void main() {
   float lightStrength = (uSun.y > 0.0 ? clamp(uSun.y * 2.5, 0.2, 1.0) : 0.35) * (1.0 - storm * 0.45);
   vec3 axis = abs(n);
   // Fracture faces are never optically flat: a slow conchoidal swell, then fine pitting close up.
-  float swell = skyNoise3D(vWorld * 1.6 + vInst.x * 7.0), pit = skyNoise3D(vWorld * 9.0 - vInst.x * 3.0);
+  float detail = (1.0 - smoothstep(8.0, 28.0, dist)) * (1.0 - smoothstep(0.04, 0.2, footprint));
+  float swell = skyNoise3D(vWorld * 1.6 + vInst.x * 7.0), pit = 0.5;
+  if (detail > 0.001) pit = mix(0.5, skyNoise3D(vWorld * 9.0 - vInst.x * 3.0), detail * (uLayers > 2.5 ? 1.0 : 0.5));
   vec3 bump = vec3(skyNoise3D(vWorld * 2.4 + 13.1), skyNoise3D(vWorld * 2.4 + 27.4), skyNoise3D(vWorld * 2.4 + 41.7)) - 0.5;
-  n = normalize(n + bump * 0.14 + (vec3(pit) - 0.5) * 0.05 * (1.0 - smoothstep(6.0, 24.0, dist)));
+  bump -= n * dot(n, bump);
+  n = normalize(n + bump * 0.11 + (vec3(pit) - 0.5) * 0.04 * detail);
+  vec3 normalDx = dFdx(n), normalDy = dFdy(n);
+  float normalVariance = dot(normalDx, normalDx) + dot(normalDy, normalDy);
   float facing = clamp(dot(n, v), 0.0, 1.0);
   float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
   // Real creases only: coplanar triangle joins carry no edge, so faces stay clean between their chipped arrises.
   vec3 edges = vBary / max(vCrease, vec3(0.001));
   float edgeDistance = min(edges.x, min(edges.y, edges.z));
   float rough = pit * 0.018 + swell * 0.03;
-  float arris = 1.0 - smoothstep(0.0, 0.05 + rough, edgeDistance);
+  float edgeAA = max(fwidth(edgeDistance), 0.0005), edgeWidth = 0.05 + rough;
+  float arris = (1.0 - smoothstep(-edgeAA, edgeWidth + edgeAA, edgeDistance)) * min(1.0, edgeWidth / edgeAA);
   vec3 ambient = mix(uSkyHorizon, uSkyTop, 0.4);
   // Light bends in, crosses the plate and leaves again: the sky behind is what fills the block, stained by how far it travelled.
   vec3 rd = refract(-v, n, 0.763);
@@ -511,8 +550,8 @@ void main() {
   color = mix(color, vec3(0.86, 0.95, 0.98) * clamp(light * 1.25 + 0.04, 0.0, 1.2), arris * 0.72);
   vec3 refl = reflect(-v, n); refl.y = abs(refl.y) + 0.02;
   color = mix(color, baikalSky(normalize(refl)), clamp(fresnel, 0.0, 0.9));
-  float spec = pow(max(dot(n, normalize(v + L)), 0.0), 260.0);
-  color += lightCol * spec * lightStrength * 1.6;
+  float spec = filteredIceSpecular(dot(n, normalize(v + L)), 260.0, normalVariance);
+  color += lightCol * spec * lightStrength * 1.1;
   color += vec3(0.015, 0.11, 0.15) * night * (1.0 - fresnel);
   float wrap = dot(n, L) * 0.5 + 0.5;
   float cap = smoothstep(0.55, 0.92, n.y) * vInst.y;
@@ -537,9 +576,10 @@ varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vUv;
 varying vec2 vPane;
+${WORLD_NORMAL}
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
-  vWorld = world.xyz; vNormal = normalize(mat3(modelMatrix) * normal); vUv = uv; vPane = aPane;
+  vWorld = world.xyz; vNormal = baikalWorldNormal(modelMatrix, normal); vUv = uv; vPane = aPane;
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
 const GLASS_FRAG = `
