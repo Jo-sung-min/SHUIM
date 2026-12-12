@@ -127,7 +127,9 @@ test("visitors with no joined circles render the discovery card without derefere
   assert.equal(elements(tree, "a").length, mapCount);
   assert.ok(elements(tree, "a").every(link => link.props.href === "/c"));
   assert.equal(occupancyLabels(tree).length, 0, "unknown occupancy is never invented as zero");
-  assert.deepEqual(elements(tree,"img").map(image=>image.props.src),mapIds.map(map => assets.assetUrl(map === "seahideout" ? "/seahideout/window.webp" : map === "cloudspa" ? "/cloudspa/art/cloud-overlook-card-v3.webp" : `/beach/places/${map}-v1.webp`)));
+  const covers = { baikal: "/baikal/lodge-v1.webp", seahideout: "/seahideout/window.webp", cloudspa: "/cloudspa/art/cloud-overlook-card-v3.webp" };
+  assert.deepEqual(elements(tree, "img").map(image => image.props.src),
+    mapIds.map(map => assets.assetUrl(covers[map] ?? `/beach/places/${map}-v1.webp`)));
 });
 
 test("a pinned private circle precedes the primary circle and respects its four-place limit", async () => {
@@ -152,6 +154,17 @@ test("sea hideout follows the cloud spa and opens its own room", () => {
 });
 
 const PUBLIC = { id: "public", name: "공용 공간", capacity: 20 };
+test("Baikal uses a bundled portrait WebP instead of the missing CDN place image", async () => {
+  const tree = cardHarness([], PUBLIC).render();
+  const card = elements(tree, "a").find(link => link.props["data-place"] === "baikal");
+  const [image] = elements(card, "img");
+  assert.equal(image.props.src, "/baikal/lodge-v1.webp");
+  assert.ok(image.props.height > image.props.width);
+  const bytes = await readFile(new URL(`../public${image.props.src}`, import.meta.url));
+  assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
+  assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+});
+
 const unlockOrder = ["beach", "uyuni", "bamboo", "garden", "cloudspa", "baikal", "seahideout"];
 const ladder = open => unlockOrder.map((id, index) => ({ id, open: index < open, members: index === 0 ? 0 : index * 20 + 1 }));
 const texts = tree => elements(tree, "p").map(p => [].concat(p.props.children).join(""));

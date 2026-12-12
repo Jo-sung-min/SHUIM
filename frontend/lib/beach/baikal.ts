@@ -227,6 +227,18 @@ export class BaikalWorld {
     for (const lamp of this.lamps) lamp.intensity = (5 + 11 * this.lampAmount) * gain;
   }
 
+  /** The ice and snow shaders each have a procedural surface when their photograph is unavailable. */
+  useProceduralSurface(surface: "ice" | "snow") {
+    const { uIcePhoto, uHasIcePhoto, uSnowPhoto, uHasSnowPhoto } = this.shared;
+    if (surface === "ice") {
+      uIcePhoto.value = null;
+      uHasIcePhoto.value = 0;
+    } else {
+      uSnowPhoto.value = null;
+      uHasSnowPhoto.value = 0;
+    }
+  }
+
   /**
    * Once everything has loaded: bake where furniture meets the floor and photograph the finished room for its own reflections.
    * Later captures only happen when dusk or dawn has moved the light outside enough to matter.
@@ -238,6 +250,10 @@ export class BaikalWorld {
     this.occlusion = bakeBaikalRoomOcclusion(renderer, this.scene, BAIKAL_CABIN.floorY, OCCLUSION_LAYER);
     for (const object of this.cabin.occluders) object.layers.disable(OCCLUSION_LAYER);
     this.shared.uRoomOcc.value = this.occlusion.texture; this.shared.uHasRoomOcc.value = 1;
+    // The contact shadows above work with RGBA8. Both the reflection probes and
+    // PMREM need renderable half floats. Keep the glass shader's warm tint on
+    // devices that can sample those textures but cannot render into them.
+    if (!renderer.extensions.has("EXT_color_buffer_float") && !renderer.extensions.has("EXT_color_buffer_half_float")) return;
     const cubeOptions = { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter };
     this.roomCube = new THREE.WebGLCubeRenderTarget(this.mobile ? 128 : 256, cubeOptions);
     this.cleanCube = new THREE.WebGLCubeRenderTarget(this.mobile ? 128 : 256, cubeOptions);

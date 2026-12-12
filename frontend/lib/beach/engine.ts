@@ -625,8 +625,10 @@ export class BeachEngine {
       const wood = this.loadEnvironmentTexture("/beach/real/shelter-wood-v2.webp", true);
       const cotton = this.loadEnvironmentTexture("/beach/real/white-cotton-v1.webp", true);
       wood.wrapS = wood.wrapT = cotton.wrapS = cotton.wrapT = THREE.RepeatWrapping;
-      const snow = this.loadEnvironmentTexture(this.mobile ? "/baikal/art/snow-natural-mobile-v1.webp" : "/baikal/art/snow-natural-v1.webp");
-      const ice = this.loadEnvironmentTexture(this.mobile ? "/baikal/art/lake-ice-mobile-v1.webp" : "/baikal/art/lake-ice-v1.webp");
+      const snow = this.loadEnvironmentTexture(this.mobile ? "/baikal/art/snow-natural-mobile-v1.webp" : "/baikal/art/snow-natural-v1.webp",
+        true, undefined, () => this.baikal?.useProceduralSurface("snow"));
+      const ice = this.loadEnvironmentTexture(this.mobile ? "/baikal/art/lake-ice-mobile-v1.webp" : "/baikal/art/lake-ice-v1.webp",
+        true, undefined, () => this.baikal?.useProceduralSurface("ice"));
       for (const texture of [snow, ice]) {
         texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping;
         texture.anisotropy = Math.min(this.mobile ? 4 : 8, this.renderer.capabilities.getMaxAnisotropy());
@@ -785,10 +787,11 @@ export class BeachEngine {
     this.scene.add(this.sky);
   }
 
-  private loadEnvironmentTexture(path: string, srgb = true, repeat?: [number, number]) {
+  private loadEnvironmentTexture(path: string, srgb = true, repeat?: [number, number], onMissing?: () => void) {
     let complete!: () => void;
     let fail!: (error: unknown) => void;
-    this.assetLoads.push(new Promise<void>((resolve, reject) => { complete = resolve; fail = reject; }));
+    const loaded = new Promise<void>((resolve, reject) => { complete = resolve; fail = reject; });
+    this.assetLoads.push(onMissing ? loaded.catch(onMissing) : loaded);
     const texture = assetLoader(new THREE.TextureLoader()).load(assetUrl(path), complete, undefined, fail);
     texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     texture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());

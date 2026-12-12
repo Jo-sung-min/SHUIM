@@ -33,7 +33,10 @@ const cozy = await load("../lib/beach/baikal-cozy.ts", { ...layout }, ["applyCoz
 const geometry = await load("../lib/beach/baikal-geometry.ts", { ...layout, ...materials, ...cozy, ...glow }, ["buildBaikalHummocks", "buildBaikalShore", "buildBaikalCabin"]);
 const snow = await load("../lib/beach/baikal-snow.ts", { ...layout, ...materials, ...trail }, ["BaikalSnow"]);
 const vapor = await load("../lib/beach/baikal-vapor.ts", {}, ["BaikalVapor"]);
-const { BaikalWorld } = await load("../lib/beach/baikal.ts", { ...layout, ...materials, ...geometry, ...snow, ...vapor, ...cozy }, ["BaikalWorld"]);
+const { BaikalWorld } = await load("../lib/beach/baikal.ts", {
+  ...layout, ...materials, ...geometry, ...snow, ...vapor, ...cozy,
+  bakeBaikalRoomOcclusion: () => new THREE.WebGLRenderTarget(1, 1),
+}, ["BaikalWorld"]);
 const daylight = await load("../lib/beach/daylight.ts", { process: { env: { NODE_ENV: "test" } }, URLSearchParams }, ["baikalDaylightAt", "rainOverride"]);
 const close = (a, b, tolerance = 1e-6) => assert.ok(Math.abs(a - b) < tolerance, `${a} ≈ ${b}`);
 const inRect = (rect, x, z) => x > rect.minX && x < rect.maxX && z > rect.minZ && z < rect.maxZ;
@@ -116,6 +119,28 @@ test("the storm cycles every six minutes: blizzard, easing, lull, building", () 
   assert.equal(d.fogNear, 60); assert.equal(d.fogFar, 320); assert.ok(d.fog[2] > d.fog[0], "night fog is slate blue");
   const noon = daylight.baikalDaylightAt(12); assert.ok(noon.fog[0] > .7 && noon.cloudAmount === .7);
   assert.equal(daylight.rainOverride("?storm=0.4"), .4); assert.equal(daylight.rainOverride("?rain=1"), 1); assert.equal(daylight.rainOverride(""), null);
+});
+
+test("Baikal keeps contact shadows without float targets and falls back independently for missing surface photos", () => {
+  const textures = { wood: new THREE.Texture(), cotton: new THREE.Texture(), ice: new THREE.Texture(), snow: new THREE.Texture() };
+  const world = new BaikalWorld(new THREE.Scene(), { uTime: { value: 0 }, uStars: { value: 1 } }, textures, true);
+  const { shared } = world;
+  world.renderer = { extensions: { has: () => false } };
+  world.prepareRoomLight();
+  assert.equal(shared.uHasRoomOcc.value, 1);
+  assert.ok(shared.uRoomOcc.value.isTexture);
+  assert.equal(shared.uHasRoomCube.value, 0);
+  assert.equal(shared.uRoomCube.value, null);
+  assert.equal(shared.uHasIcePhoto.value, 1);
+  world.useProceduralSurface("ice");
+  assert.equal(shared.uIcePhoto.value, null);
+  assert.equal(shared.uHasIcePhoto.value, 0);
+  assert.equal(shared.uSnowPhoto.value, textures.snow);
+  assert.equal(shared.uHasSnowPhoto.value, 1);
+  world.useProceduralSurface("snow");
+  assert.equal(shared.uSnowPhoto.value, null);
+  assert.equal(shared.uHasSnowPhoto.value, 0);
+  world.dispose();
 });
 
 test("the world builds its ice, hummocks, cabin, stove and blizzard, honours quality and storm, and disposes cleanly", () => {

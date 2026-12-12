@@ -15,6 +15,12 @@ import styles from "./BeachCard.module.css";
 
 type BeachCircle = Pick<Circle, "id" | "name" | "slug" | "pinned" | "spaceCapacity" | "privateTest" | "spaceMaps"> & { primary?: boolean };
 
+const placePhotos: Partial<Record<MapId, { path: string; width: number; height: number }>> = {
+  baikal: { path: "/baikal/lodge-v1.webp", width: 660, height: 960 },
+  seahideout: { path: "/seahideout/window.webp", width: 660, height: 960 },
+  cloudspa: { path: "/cloudspa/art/cloud-overlook-card-v3.webp", width: 960, height: 640 },
+};
+
 /**
  * 함께 쉴 풍경 고르기. 사진을 누르면 바로 그 방으로 들어간다.
  *  - publicSpace 가 있으면 공용 공간: 누구나 들어오고 모든 풍경이 열려 있다.
@@ -121,9 +127,10 @@ export default function BeachCard({ circles = [], publicSpace }: { circles?: Bea
           const current = count?.communityId === communityId && count?.mapId === choice.id ? count : undefined;
           const capacity = Math.min(20, current?.capacity ?? publicSpace?.capacity ?? chosen?.spaceCapacity ?? 20);
           const full = current !== undefined && current.count >= capacity;
+          const photo = placePhotos[choice.id] ?? { path: `/beach/places/${choice.id}-v1.webp`, width: 960, height: 640 };
           const content = <>
-            {!failedPhotos[choice.id] && <img className={styles.photo} src={assetUrl(choice.id === "seahideout" ? "/seahideout/window.webp" : choice.id === "cloudspa" ? "/cloudspa/art/cloud-overlook-card-v3.webp" : `/beach/places/${choice.id}-v1.webp`)}
-              alt="" width={960} height={640} loading={index < 2 ? "eager" : "lazy"} decoding="async"
+            {!failedPhotos[choice.id] && <img className={styles.photo} src={assetUrl(photo.path)}
+              alt="" width={photo.width} height={photo.height} loading={index < 2 ? "eager" : "lazy"} decoding="async"
               onError={() => setFailedPhotos((previous) => ({ ...previous, [choice.id]: true }))} />}
             <span className={styles.photoShade} aria-hidden="true" />
             {lock ? <span className={styles.count} data-lock=""><IconLock />멤버 {lock.members}명부터</span>
