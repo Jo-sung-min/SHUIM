@@ -1,3 +1,7 @@
+/* Keep these styles with the route even when Next reuses the lazy 3D scene across maps. */
+@import "./BeachMenu.module.css";
+@import "./OrbFound.module.css";
+
 /* Clear glass reveals the scenery; label contrast follows the scene's deep night. */
 .root {
   --beach-pad-size: 118px;
@@ -27,16 +31,16 @@
 }
 .root[data-map="uyuni"][data-night="true"] { --beach-glass:rgba(25,37,31,.24); }
 .root[data-map="bamboo"] {
-  --beach-glass:rgba(250,247,239,.18);
-  --beach-ink:#f3f8ee;
-  --beach-muted:#d9e6cf;
-  --beach-edge:#f8f4e638;
-  --beach-shadow:0 3px 14px #1c251b12;
+  --beach-glass:rgba(14,42,34,.73);
+  --beach-ink:#fffdf3;
+  --beach-muted:#d5e8d7;
+  --beach-edge:#dfefcd47;
+  --beach-shadow:inset 0 1px #fffae80c, 0 4px 16px #06171226;
   --beach-label-shadow:0 1px 3px #0b1d0ea6;
   --beach-pad-glass:rgba(28,46,30,.6);
   --beach-pad-active:rgba(38,62,42,.8);
 }
-.root[data-map="bamboo"][data-night="true"] { --beach-glass:rgba(25,37,31,.24); }
+.root[data-map="bamboo"][data-night="true"] { --beach-glass:rgba(12,32,30,.68); }
 .root[data-map="garden"] {
   --beach-glass:rgba(250,247,239,.18);
   --beach-ink:#f4f5ef;
@@ -275,8 +279,9 @@
 /* Reserve the left thumb area for both rows, including when nearby actions appear. */
 @media(pointer:coarse) {
   .root { --beach-mobile-glass:rgba(250,247,239,.18); }
-  .root[data-map="uyuni"], .root[data-map="bamboo"], .root[data-map="garden"], .root[data-map="baikal"] { --beach-mobile-glass:rgba(250,247,239,.18); }
+  .root[data-map="uyuni"], .root[data-map="garden"], .root[data-map="baikal"] { --beach-mobile-glass:rgba(250,247,239,.18); }
   .root[data-night="true"] { --beach-mobile-glass:rgba(25,37,31,.24); }
+  .root[data-map="bamboo"] { --beach-mobile-glass:var(--beach-glass); }
   .glass, .dock, .fireContext > button, .contextButton, .restoreHud, .dockNotice {
     background:var(--beach-mobile-glass); border-color:#f8f4e638; box-shadow:0 2px 10px #1c251b0d;
     backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px);
@@ -322,6 +327,44 @@
 .festivalTile[data-toy="propeller"] .actionIcon { color:#c2aefc; }
 .festivalTile .actionIcon svg { width:24px; height:24px; }
 .festivalTile[aria-pressed="true"] { background:#ffffff24; }
+
+/* 숲에서는 장소와 남은 자리를 한눈에 보고, 행동을 펼치면 같은 줄을 쓴다. */
+.root[data-map="bamboo"] .actionTray:not([hidden]) + .contextRow { display:none; }
+.root[data-map="bamboo"] .contextRow {
+  display:flex; justify-content:flex-end; align-items:flex-end; gap:7px; padding:0;
+}
+.root[data-map="bamboo"] .hideHud {
+  position:static; order:1; flex:none; width:44px; height:44px; border-radius:50%;
+  background:var(--beach-glass); border:1px solid var(--beach-edge); filter:none;
+}
+.root[data-map="bamboo"] .hideHud svg { width:20px; height:20px; }
+.root[data-map="bamboo"] .contextActions {
+  min-height:0; justify-content:flex-end; padding:0; gap:6px; border:0;
+}
+.contextButton.bambooSeat {
+  display:flex; justify-content:center; gap:10px; flex:0 1 auto; width:auto; height:auto;
+  min-height:50px; padding:6px 15px; border-radius:18px; text-align:left;
+}
+.bambooSeat .contextIcon { color:#ffda9e; }
+.bambooSeat .contextCopy strong { font-size:13px; line-height:1.35; }
+.bambooSeat .contextCopy > span { display:block; font-size:11px; line-height:1.5; white-space:nowrap; color:var(--beach-muted); }
+.root[data-map="bamboo"] .dockButton[aria-expanded="true"],
+.root[data-map="bamboo"] .dockButton[aria-pressed="true"] { background:#d7f9d91c; color:#ffe4b9; }
+.root[data-map="bamboo"] .actionTray { --visible-actions:3; }
+.root[data-map="bamboo"] :is(.actionArrow,.trayClose) {
+  position:static; flex:0 0 44px; width:44px; height:48px; align-self:center;
+}
+.root[data-map="bamboo"] .trayClose { border-left:1px solid var(--beach-edge); border-radius:0 16px 16px 0; }
+.root[data-map="bamboo"] .actionScroll { padding:0; scroll-padding:0; scroll-snap-type:x mandatory; }
+.root[data-map="bamboo"] .actionTile {
+  flex:0 0 calc((100% + 2px) / var(--visible-actions) - 2px);
+  min-width:0; padding-inline:1px; scroll-snap-align:start;
+}
+.root[data-map="bamboo"] .actionTile strong { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+@media(max-width:349px) {
+  .root[data-map="bamboo"] .actionTray { --visible-actions:2; }
+  .contextButton.bambooSeat { gap:6px; padding-inline:8px; }
+}
 
 /* AppToast is a portal sibling: scope its glass appearance to an active map only. */
 :global(body):has(.root) :global(.app-toasts) { width:min(calc(100% - 32px),360px); bottom:calc(168px + env(safe-area-inset-bottom)); gap:6px; }

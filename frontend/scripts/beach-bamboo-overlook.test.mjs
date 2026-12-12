@@ -4,6 +4,7 @@ import vm from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 async function load(file, dependencies, names) {
   const typed = await readFile(new URL(file, import.meta.url), "utf8");
@@ -13,7 +14,10 @@ async function load(file, dependencies, names) {
   vm.runInNewContext(`${source}\nglobalThis.api={${names.join(",")}};`, context);
   return context.api;
 }
-const trail = await load("../lib/beach/bamboo-trail.ts", {}, ["BAMBOO_PAVILIONS"]);
+const trail = await load("../lib/beach/bamboo-trail.ts", {}, [
+  "BAMBOO_PAVILIONS", "DECK_BENCH_HEIGHT", "DECK_HALF_X", "DECK_HALF_Z", "DECK_LANTERN_SITES", "DECK_RISE",
+  "PAVILION_EAVE", "PAVILION_HALF", "PAVILION_POST_HEIGHT", "PAVILION_RISE", "PAVILION_STEP_LENGTH",
+]);
 const { bambooDaylightAt, bambooSunsetAmount } = await load("../lib/beach/daylight.ts", {}, ["bambooDaylightAt", "bambooSunsetAmount"]);
 async function fixture(hour) {
   const requests = [], now = { value: 1000 };
@@ -33,6 +37,24 @@ async function fixture(hour) {
   setHour(hour);
   return { parent, overlook, city, uniforms, requests, now, setHour };
 }
+
+test("the summit bench and floor get amber light after dusk without extra geometry or textures", async () => {
+  const { buildBambooPavilions } = await load("../lib/beach/bamboo-pavilions.ts",
+    { THREE, mergeGeometries, ...trail }, ["buildBambooPavilions"]);
+  const wood = new THREE.Texture(), set = buildBambooPavilions(new THREE.Scene(), { wood });
+  const deck = set.root.children.filter(mesh => mesh.name.startsWith("bamboo-deck-"));
+  assert.equal(deck.length, 5);
+  const timber = ["wood", "deck"].map(name => set.root.getObjectByName("bamboo-deck-" + name).material);
+  set.applyDaylight(bambooDaylightAt(22));
+  for (const material of timber) {
+    assert.equal(material.map, wood);
+    assert.ok(material.emissiveIntensity > 0 && material.emissive.r > material.emissive.g && material.emissive.g > material.emissive.b);
+  }
+  assert.equal(set.root.getObjectByName("bamboo-pavilion-wood").material.emissive.getHex(), 0);
+  set.applyDaylight(bambooDaylightAt(12));
+  for (const material of timber) assert.equal(material.emissiveIntensity, 0);
+  set.dispose(); wood.dispose();
+});
 
 test("a night visit keeps the original panorama and never downloads a morning texture", async () => {
   const h = await fixture(22);

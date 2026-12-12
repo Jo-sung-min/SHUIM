@@ -103,6 +103,12 @@ export function buildBambooPavilions(scene: THREE.Scene, textures: { wood: THREE
   const ridge = new THREE.MeshStandardMaterial({ color: 0x323a45, roughness: 0.75 });
   const paper = new THREE.MeshBasicMaterial({ color: 0xfff1d6, toneMapped: false });
   const deckPaper = paper.clone();
+  // A low amber bounce keeps the bench and rail distinct from the dark river
+  // even before the moving light pool reaches the summit.
+  const deckWood = wood.clone(), deckFloor = floorWood.clone();
+  deckWood.emissive.setHex(0x432710);
+  deckFloor.emissive.setHex(0x301c0d);
+  deckWood.emissiveIntensity = deckFloor.emissiveIntensity = 0;
   const plaque = new THREE.MeshStandardMaterial({ map: textures.wood, color: 0x5a4332, roughness: 0.7 });
 
   const box = new THREE.BoxGeometry(1, 1, 1);
@@ -158,22 +164,22 @@ export function buildBambooPavilions(scene: THREE.Scene, textures: { wood: THREE
       // Summit deck: a wide platform, railed on the view side and both ends, a long bench facing the city,
       // steps on the opposite side and two lamp posts at the railing corners.
       const floorY = DECK_RISE, hx = DECK_HALF_X, hz = DECK_HALF_Z;
-      part("deck", box, floorWood, 0, floorY - 0.08, 0, hx * 2, 0.16, hz * 2);
+      part("deck", box, deckFloor, 0, floorY - 0.08, 0, hx * 2, 0.16, hz * 2);
       part("trim", box, darkWood, 0, floorY - 0.2, 0, hx * 2 + 0.1, 0.12, hz * 2 + 0.1);
       for (const lx of [-4.2, -2.1, 0, 2.1, 4.2]) for (const lz of [-2.3, 2.3]) part("stone", footing, stone, lx, 0.2, lz, 0.9, 0.42, 0.9);
       // A slim timber cap leaves the view under the seated eye open to the river.
-      part("wood", box, wood, 0, floorY + 0.88, hz, hx * 2, 0.045, 0.055);
+      part("wood", box, deckWood, 0, floorY + 0.88, hz, hx * 2, 0.045, 0.055);
       for (const y of [0.5, 1.0]) {
-        for (const side of [-1, 1]) part("wood", box, wood, side * hx, floorY + y, 0, 0.07, 0.07, hz * 2);
+        for (const side of [-1, 1]) part("wood", box, deckWood, side * hx, floorY + y, 0, 0.07, 0.07, hz * 2);
       }
-      for (const ratio of [-1, -0.35, 0.35, 1]) part("wood", box, wood, hx * ratio, floorY + 0.44, hz, 0.06, 0.88, 0.06);
-      for (const side of [-1, 1]) for (const lz of [-hz + 0.9, 0, hz - 0.9]) part("wood", box, wood, side * hx, floorY + 0.52, lz, 0.08, 1.04, 0.08);
-      part("wood", box, wood, 0, floorY + DECK_BENCH_HEIGHT - 0.04, 2.2, hx * 2 - 0.6, 0.08, 0.5);
+      for (const ratio of [-1, -0.35, 0.35, 1]) part("wood", box, deckWood, hx * ratio, floorY + 0.44, hz, 0.06, 0.88, 0.06);
+      for (const side of [-1, 1]) for (const lz of [-hz + 0.9, 0, hz - 0.9]) part("wood", box, deckWood, side * hx, floorY + 0.52, lz, 0.08, 1.04, 0.08);
+      part("wood", box, deckWood, 0, floorY + DECK_BENCH_HEIGHT - 0.04, 2.2, hx * 2 - 0.6, 0.08, 0.5);
       for (const lx of [-3.9, -1.3, 1.3, 3.9]) part("trim", box, darkWood, lx, floorY + DECK_BENCH_HEIGHT / 2 - 0.04, 2.2, 0.1, DECK_BENCH_HEIGHT - 0.08, 0.42);
       part("stone", box, stone, 0, 0.36, -(hz + 0.3), 1.5, 0.18, 0.6);
       part("stone", box, stone, 0, 0.14, -(hz + 0.3 + PAVILION_STEP_LENGTH / 2), 1.5, 0.18, 0.6);
       for (const [lx, lz] of DECK_LANTERN_SITES) {
-        part("wood", cylinder, wood, lx, floorY + 1.15, lz, 0.07, 2.3, 0.07);
+        part("wood", cylinder, deckWood, lx, floorY + 1.15, lz, 0.07, 2.3, 0.07);
         part("trim", box, darkWood, lx, floorY + 2.3, lz, 0.5, 0.05, 0.5);
         part("paper-lanterns", lantern, deckPaper, lx, floorY + 2.0, lz, 1.15, 1.15, 1.15);
       }
@@ -203,13 +209,14 @@ export function buildBambooPavilions(scene: THREE.Scene, textures: { wood: THREE
     const night = THREE.MathUtils.clamp(d.lanterns, 0, 1);
     paper.color.copy(dim).lerp(warm, night);
     deckPaper.color.copy(paper.color).multiplyScalar(1 - .28 * night);
+    deckWood.emissiveIntensity = deckFloor.emissiveIntensity = night;
   }, dispose() {
     if (disposed) return;
     disposed = true;
     for (const mesh of meshes) mesh.dispose();
     root.removeFromParent(); root.clear();
     for (const geometry of [box, cylinder, footing, roof, roofUnder, hip, knob, lantern, ...merged]) geometry.dispose();
-    for (const material of [wood, darkWood, floorWood, stone, tile, underside, ridge, paper, deckPaper, plaque]) material.dispose();
+    for (const material of [wood, darkWood, floorWood, deckWood, deckFloor, stone, tile, underside, ridge, paper, deckPaper, plaque]) material.dispose();
     tiles.dispose();
   } };
 }

@@ -1683,6 +1683,7 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
   const boatContextVisible = mapId === "garden" && Boolean(boat && (boat.near || boat.riding)) && !pavilion.seated;
   const baikalSeat = mapId === "baikal", cloudPool = pavilion.kind === "pool", cloudLounge = pavilion.kind === "lounge" && !baikalSeat;
   const seatNoun = cloudPool ? "온천" : pavilion.kind === "lounge" ? "소파" : pavilion.kind === "hearth" ? "방석" : pavilion.kind === "deck" ? "전망대" : pavilion.kind === "bench" ? "벤치" : pavilion.kind === "hall" ? "자리" : "정자";
+  const bambooPlace = mapId === "bamboo" ? pavilion.name || seatNoun : null;
   // The cabin's seats each look at something different: the glass wall, the stove, or the storm from under the eave.
   const baikalView = pavilion.spotId?.endsWith("-side") || pavilion.kind === "hearth" ? "fire" : pavilion.kind === "bench" ? "porch" : "window";
   const pavilionTitle = pavilionPhase === "standing" ? cloudPool ? "온천에서 나오는 중…" : "일어나는 중" : pavilion.seated ? cloudPool ? "온천에서 나오기" : cloudLounge || baikalSeat ? `${seatNoun}에서 일어나기` : "일어나기" : pavilionPhase === "joining" ? "준비 중…" : !pavilion.available ? "자리 없음" : cloudPool ? "온천에 몸 담그기" : cloudLounge ? "소파에 앉기" : baikalSeat ? pavilion.kind === "hearth" ? "난롯가에 앉기" : `${seatNoun}에 앉기` : mapId === "seahideout" ? "창가에 앉기" : "앉기";
@@ -1882,10 +1883,16 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
             <span className={styles.contextCopy}><strong>{benchPhase === "standing" ? "일어나는 중" : bench.seated ? "일어나기" : benchPhase === "joining" ? "준비 중…" : !bench.available ? "자리 없음" : "앉기"}</strong></span>
             <span className={styles.contextCount} aria-label={`벤치 12석 중 ${bench.occupied}석 사용 중`}>{bench.occupied}/{bench.capacity}</span>
           </button>}
-          {pavilionContextVisible && !lying && <button type="button" className={styles.contextButton} title={pavilionDetail} disabled={Boolean(skyPhase) || pondBusy !== null || lost || (!pavilion.seated && (!pavilionEnabled || !pavilion.available))} aria-pressed={pavilion.seated} aria-keyshortcuts="E" onClick={() => { const spot = pavilion.spotId; if (spot) void toggleStargazing(spot); }}>
+          {pavilionContextVisible && !lying && <button type="button" className={bambooPlace ? styles.contextButton + " " + styles.bambooSeat : styles.contextButton} title={pavilionDetail} disabled={Boolean(skyPhase) || pondBusy !== null || lost || (!pavilion.seated && (!pavilionEnabled || !pavilion.available))} aria-pressed={pavilion.seated} aria-keyshortcuts="E" onClick={() => { const spot = pavilion.spotId; if (spot) void toggleStargazing(spot); }}>
             <span className={styles.contextIcon}>{pavilion.seated ? <IconStand /> : <IconSeat />}</span>
-            <span className={styles.contextCopy}><strong>{pavilionTitle}</strong></span>
-            <span className={styles.contextCount} aria-label={`${seatNoun} ${pavilion.capacity}석 중 ${pavilion.occupied}석 사용 중`}>{pavilion.occupied}/{pavilion.capacity}</span>
+            {bambooPlace ? <span className={styles.contextCopy}>
+              <strong>{bambooPlace}</strong>
+              <span>{pavilionTitle}{!pavilion.seated && pavilion.available && !pavilionPhase &&
+                ` · ${Math.max(0, pavilion.capacity - pavilion.occupied)}석 남음`}</span>
+            </span> : <>
+              <span className={styles.contextCopy}><strong>{pavilionTitle}</strong></span>
+              <span className={styles.contextCount} aria-label={`${seatNoun} ${pavilion.capacity}석 중 ${pavilion.occupied}석 사용 중`}>{pavilion.occupied}/{pavilion.capacity}</span>
+            </>}
           </button>}
           {mapId === "garden" && pondEnabled && pavilion.seated && pavilion.kind === "bench" && <GardenPondControls
             disabled={lost || Boolean(skyPhase)} busy={pondBusy} night={nightControls} cooldowns={pondDeadlines} onChoose={kind => void launchPondMoment(kind)} />}

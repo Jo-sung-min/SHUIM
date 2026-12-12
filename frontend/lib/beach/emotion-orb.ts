@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { orbMaterial } from "./orb-shader";
 
 /**
  * 맵 안의 감정구슬 (docs/EMOTION_ORBS.md 2.1장): 내 화면에만 보이는 작은 빛구슬.
@@ -10,7 +11,6 @@ const HOVER = 0.95; // 바닥에서 뜬 높이 (m)
 const APPEAR_S = 1.4;
 const COLLECT_S = 1.6;
 const PLAIN = new THREE.Color("#fff4d8");
-const WHITE = new THREE.Color(0xffffff);
 const MOTES = 10;
 
 function radialTexture(stops: readonly [number, string][]): THREE.CanvasTexture {
@@ -47,9 +47,7 @@ export class EmotionOrbLight {
   readonly x: number;
   readonly z: number;
   private readonly bob = new THREE.Group();
-  private readonly core: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
-  private readonly shell: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
-  private readonly halo: THREE.Sprite;
+  private readonly glass: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private readonly beam: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   private readonly motes: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly textures: THREE.Texture[] = [];
@@ -67,19 +65,12 @@ export class EmotionOrbLight {
     this.bob.position.y = HOVER;
     this.object.add(this.bob);
 
-    const haloTexture = radialTexture([[0, "rgba(255,255,255,0.95)"], [0.18, "rgba(255,255,255,0.55)"], [0.5, "rgba(255,255,255,0.14)"], [1, "rgba(255,255,255,0)"]]);
     const moteTexture = radialTexture([[0, "rgba(255,255,255,1)"], [0.35, "rgba(255,255,255,0.5)"], [1, "rgba(255,255,255,0)"]]);
     const beam = beamTexture();
-    this.textures.push(haloTexture, moteTexture, beam);
-
-    this.core = new THREE.Mesh(new THREE.SphereGeometry(0.15, 20, 14),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, toneMapped: false, fog: false }));
-    this.shell = new THREE.Mesh(new THREE.SphereGeometry(0.21, 20, 14),
-      new THREE.MeshBasicMaterial({ color: this.color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
-    this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTexture, color: this.color, transparent: true, opacity: 0,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
-    this.halo.scale.setScalar(1.1);
-    this.bob.add(this.core, this.shell, this.halo);
+    this.textures.push(moteTexture, beam);
+    this.glass = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), orbMaterial(this.color));
+    this.glass.material.uniforms.uFade.value = 0;
+    this.bob.add(this.glass);
 
     // 가는 빛기둥: 옆에서 보면 엷은 선, 위에서는 보이지 않는다 (양 끝이 열린 원통)
     this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.055, 4.4, 8, 1, true),
@@ -114,18 +105,16 @@ export class EmotionOrbLight {
       if (t >= 1 && this.done) { const done = this.done; this.done = null; done(); }
     }
     const pulse = 0.5 + 0.5 * Math.sin(time * 1.7);
-    const swellHalo = this.taking >= 0 ? 1.6 : 1;
     this.bob.position.y = HOVER + Math.sin(time * 1.1) * 0.07 + lift;
     this.bob.scale.setScalar(swell);
-    this.core.material.opacity = fade * 0.95;
-    this.core.material.color.copy(this.color).lerp(WHITE, 0.6);
-    this.shell.material.color.copy(this.color);
-    this.shell.material.opacity = fade * (0.34 + 0.16 * pulse);
-    const halo = this.halo.material as THREE.SpriteMaterial;
-    halo.color.copy(this.color);
-    // 가까이서는 빛무리가 시야를 덮지 않게 작게, 멀리서는 눈에 띄게 조금 크게
-    halo.opacity = fade * (0.42 + 0.16 * pulse) * (1 - 0.35 * this.near);
-    this.halo.scale.setScalar((1.35 + 0.18 * pulse) * (1 - 0.4 * this.near) * swellHalo);
+    const uniforms = this.glass.material.uniforms;
+    uniforms.uTime.value = time;
+    uniforms.uFade.value = fade;
+    uniforms.uGlow.value = (1.1 + .34 * pulse) * (this.taking >= 0 ? 1.45 : 1 - .26 * this.near);
+    // 넓게 퍼지는 빛만 거리에 따라 조절하고 유리알 지름은 유지한다.
+    const spread = 1.42 - .42 * this.near;
+    this.glass.scale.setScalar(spread);
+    uniforms.uRadius.value = 1 / spread;
     this.beam.material.color.copy(this.color);
     // 빛기둥은 멀리서 우연히 눈에 띄라고 두는 것이라, 다가가면 스러진다
     this.beam.material.opacity = fade * (this.taking >= 0 ? 0.4 : (0.13 + 0.05 * pulse) * (1 - 0.9 * this.near));
@@ -156,9 +145,7 @@ export class EmotionOrbLight {
     if (this.disposed) return;
     this.disposed = true;
     this.object.removeFromParent();
-    this.core.geometry.dispose(); this.core.material.dispose();
-    this.shell.geometry.dispose(); this.shell.material.dispose();
-    this.halo.material.dispose();
+    this.glass.geometry.dispose(); this.glass.material.dispose();
     this.beam.geometry.dispose(); this.beam.material.dispose();
     this.motes.geometry.dispose(); this.motes.material.dispose();
     for (const texture of this.textures) texture.dispose();

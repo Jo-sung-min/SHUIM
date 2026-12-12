@@ -2794,11 +2794,12 @@ export class BeachEngine {
     if (this.uyuni && (!this.cameraFree(this.followCam) || !this.hotelCameraSightClear(this.followCam, focusY))) { this.followCam.copy(wanted); this.followOffset.copy(aim); }
     this.camera.position.copy(this.followCam);
     // 캐릭터 머리 조금 위를 바라봐서 캐릭터는 화면 아래쪽, 앞 풍경은 위쪽에 넉넉히 들어온다
-    // The ladder shortens the orbit on arrival. Scale the headroom with it so
-    // the first view stays on the waterfall instead of pitching into the balcony.
-    const headroom = this.activeBunkerId
-      ? Math.min(.45, .4 * Math.hypot(this.followCam.x - x, this.followCam.z - z))
-      : ceiling !== null ? .45 : this.mobile ? 1.1 : .7;
+    // Scale headroom when a ladder or the edge of the forest shortens the orbit.
+    // A fixed offset at that distance pitches the view up into the canopy.
+    const usualHeadroom = ceiling !== null ? .45 : this.mobile ? 1.1 : .7;
+    const headroom = this.activeBunkerId || this.bamboo
+      ? Math.min(usualHeadroom, .4 * Math.hypot(this.followCam.x - x, this.followCam.z - z))
+      : usualHeadroom;
     this.camera.lookAt(x, focusY + headroom, z);
   }
 
@@ -2865,9 +2866,11 @@ export class BeachEngine {
     if (this.bamboo) {
       // Keep the orbit out of the stalks: on the path, a yard, or just beyond the fence.
       if (!onTrail(p.x, p.z) && nearestOnTrail(p.x, p.z).distance > TRAIL_WALK_HALF + 0.9) return false;
-      if (p.y < PAVILION_POST_HEIGHT + 0.6) for (const o of this.obstacles) if (Math.hypot(p.x - o.x, p.z - o.z) < o.r + 0.15) return false;
+      // Each pavilion stands on its own terrace along the mountain trail.
+      const floor = this.deckHeight(p.x, p.z);
+      if (p.y < floor + PAVILION_POST_HEIGHT + 0.6) for (const o of this.obstacles) if (Math.hypot(p.x - o.x, p.z - o.z) < o.r + 0.15) return false;
       const ceiling = bambooCeilingHeight(p.x, p.z);
-      return (ceiling === null || p.y < ceiling - 0.18) && p.y >= this.deckHeight(p.x, p.z) + 0.2;
+      return (ceiling === null || p.y < ceiling - 0.18) && p.y >= floor + 0.2;
     }
     if (this.garden) {
       // Hall walls block the orbit at every height; the island railing only near the deck.
@@ -2893,12 +2896,18 @@ export class BeachEngine {
     return true;
   }
 
+  private canShowSelf() {
+    // Both avatar renderers must stay out of the lens when the orbit is blocked.
+    const tightOrbit = this.activeBunkerId || this.bamboo || this.cloudSpa || this.baikal || this.seaHideout;
+    const tooClose = tightOrbit && Math.hypot(this.camera.position.x - this.self.x, this.camera.position.z - this.self.z) < 1.35;
+    return this.view === "third" && !tooClose;
+  }
+
   private updateSelfAvatar(dt: number) {
-    this.updateSelfAvatarBase(dt);
+    const shown = this.canShowSelf();
+    this.updateSelfAvatarBase(dt, shown);
     const chibi = this.chibiSelf, n = this.selfNode;
     if (!chibi || !n) return;
-    const tooClose = (this.activeBunkerId || this.cloudSpa || this.baikal || this.seaHideout) && Math.hypot(this.camera.position.x - this.self.x, this.camera.position.z - this.self.z) < 1.35;
-    const shown = this.view === "third" && !tooClose;
     const posed = Boolean(this.skyRest || this.fixedSeat || this.restSeat || this.garden?.isRiding);
     const use = shown && !posed;
     chibi.object.visible = use;
@@ -2912,12 +2921,9 @@ export class BeachEngine {
   }
 
   /** First-person hides both renderers; the sprite remains a position/fallback anchor. */
-  private updateSelfAvatarBase(dt: number) {
+  private updateSelfAvatarBase(dt: number, shown = this.canShowSelf()) {
     const n = this.selfNode;
     if (!n) return;
-    // In a narrow indoor orbit the character must not fill the lens when a wall or ladder pulls it forward.
-    const tooClose = (this.activeBunkerId || this.cloudSpa || this.baikal || this.seaHideout) && Math.hypot(this.camera.position.x - this.self.x, this.camera.position.z - this.self.z) < 1.35;
-    const shown = this.view === "third" && !tooClose;
     const avatar = this.syncAvatar(n, this.skin, this.self.x, this.self.z);
     const lying = this.restPose(this.skyRest);
     const boatSeat = this.garden?.isRiding ? boatSeatAt(this.garden.boatPose, this.time) : null;

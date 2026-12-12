@@ -6,7 +6,7 @@ import { ORB_KINDS, type OrbMood } from "@/lib/emotion-orbs";
  * 1 가라앉는 물방울 · 2 빗줄기 · 3 엷은 안개 · 4 새싹 · 5 햇살 조각. 빛깔은 lib/emotion-orbs 의 ORB_KINDS 를 따른다.
  * 꾸밈 그림이라 이름은 쓰는 쪽이 글자로 적는다 (aria-hidden).
  */
-export default function EmotionOrb({ mood, size = 56, glow = true }: { mood: OrbMood; size?: number; glow?: boolean }) {
+export default function EmotionOrb({ mood, size = 56, glow = true, symbolOnly = false }: { mood: OrbMood; size?: number; glow?: boolean; symbolOnly?: boolean }) {
   const kind = ORB_KINDS[mood];
   const id = useId();
   const body = `${id}b`, shine = `${id}s`, clip = `${id}c`;
@@ -26,10 +26,10 @@ export default function EmotionOrb({ mood, size = 56, glow = true }: { mood: Orb
         </radialGradient>
         <clipPath id={clip}><path d="M50 9C74 8 92 27 91 52C90 76 73 94 50 93C26 94 9 76 9 51C9 27 26 9 50 9Z" /></clipPath>
       </defs>
-      <path d="M50 9C74 8 92 27 91 52C90 76 73 94 50 93C26 94 9 76 9 51C9 27 26 9 50 9Z" fill={`url(#${body})`} />
+      {!symbolOnly && <path d="M50 9C74 8 92 27 91 52C90 76 73 94 50 93C26 94 9 76 9 51C9 27 26 9 50 9Z" fill={`url(#${body})`} />}
       <g clipPath={`url(#${clip})`}>
         {/* 아래쪽에 고인 빛 */}
-        <ellipse cx="56" cy="84" rx="30" ry="12" fill={kind.light} opacity="0.34" />
+        {!symbolOnly && <ellipse cx="56" cy="84" rx="30" ry="12" fill={kind.light} opacity="0.34" />}
         <g opacity="0.82">
           {mood === 1 && <>
             <path d="M40 40c4 6 6 9 6 12a6 6 0 0 1-12 0c0-3 2-6 6-12Z" fill="#fff" opacity="0.8" />
@@ -59,10 +59,12 @@ export default function EmotionOrb({ mood, size = 56, glow = true }: { mood: Orb
           </>}
         </g>
         {/* 유리의 윤기 */}
-        <ellipse cx="34" cy="28" rx="15" ry="9" fill={`url(#${shine})`} transform="rotate(-28 34 28)" />
-        <circle cx="70" cy="26" r="3.2" fill="#fff" opacity="0.7" />
+        {!symbolOnly && <>
+          <ellipse cx="34" cy="28" rx="15" ry="9" fill={`url(#${shine})`} transform="rotate(-28 34 28)" />
+          <circle cx="70" cy="26" r="3.2" fill="#fff" opacity="0.7" />
+        </>}
       </g>
-      <path d="M50 9C74 8 92 27 91 52C90 76 73 94 50 93C26 94 9 76 9 51C9 27 26 9 50 9Z" fill="none" stroke={kind.deep} strokeWidth="2.4" strokeLinejoin="round" opacity="0.75" />
+      {!symbolOnly && <path d="M50 9C74 8 92 27 91 52C90 76 73 94 50 93C26 94 9 76 9 51C9 27 26 9 50 9Z" fill="none" stroke={kind.deep} strokeWidth="2.4" strokeLinejoin="round" opacity="0.75" />}
     </svg>
   );
 }

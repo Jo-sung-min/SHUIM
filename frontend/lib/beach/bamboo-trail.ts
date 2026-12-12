@@ -431,7 +431,10 @@ export interface FenceRun { ax: number; az: number; bx: number; bz: number; side
 /** Two-rail bamboo fences line both sides of the loop and entrance, opening at junctions, yards and the two clearings. */
 export const BAMBOO_FENCES: readonly FenceRun[] = (() => {
   const out: FenceRun[] = [];
-  for (const line of [LOOP, ENTRANCE]) {
+  // The 9.5 m entrance rises over a crest. Give only its rails intermediate
+  // posts so they follow the ground and the junction check can omit the last span.
+  const entranceFence = { ...ENTRANCE, points: sampleCatmullRom(TRAIL_ENTRANCE, false, 5) };
+  for (const line of [LOOP, entranceFence]) {
     const pts = line.points, count = line.closed ? pts.length : pts.length - 1;
     const normal = (i: number): [number, number] => {
       const a = pts[((i % pts.length) + pts.length) % pts.length];

@@ -61,6 +61,34 @@ function fixture() {
   return { engine, camera, drag, key };
 }
 
+test("bamboo pavilion posts block the camera at eye level all the way up the mountain", () => {
+  const { engine } = fixture();
+  engine.bamboo = { floorHeight: hotSpring.bambooFloorHeight };
+  engine.bounds = hotSpring.BAMBOO_BOUNDS;
+  engine.obstacles = hotSpring.BAMBOO_PAVILION_OBSTACLES;
+  for (const { x, z } of engine.obstacles) {
+    const y = hotSpring.bambooFloorHeight(x, z) + 1.6;
+    assert.equal(engine.cameraFree({ x, y, z }), false, `post at (${x}, ${y}, ${z})`);
+    assert.equal(engine.cameraFree({ x: x + .5, y, z }), true, "the lens fits beside the post");
+  }
+});
+
+test("a short bamboo orbit keeps the trail visible and restores the avatar on the open path", () => {
+  const { engine, camera } = fixture();
+  engine.bamboo = { floorHeight: hotSpring.bambooFloorHeight, clipGuestbookCamera() {} };
+  engine.mobile = true;
+  engine.cameraFree = p => Math.abs(p.z - engine.self.z) <= 1;
+  engine.placeFollowCamera(.016);
+  engine.updateSelfAvatar(.016);
+  assert.equal(engine.selfNode.sprite.visible, false);
+  assert.ok(Math.abs(camera.getWorldDirection(new THREE.Vector3()).y) < .15, "the shortened orbit still looks ahead");
+  engine.cameraFree = () => true;
+  engine.followSnap = true;
+  engine.placeFollowCamera(.016);
+  engine.updateSelfAvatar(.016);
+  assert.equal(engine.selfNode.sprite.visible, true);
+});
+
 test("portrait pond seating leaves its water effects above the character's head", () => {
   for (const seat of garden.GARDEN_SEATS.filter(seat => seat.spotId.startsWith("pond-bench-"))) {
     const { engine, camera } = fixture();

@@ -129,7 +129,7 @@ export function useEmotionOrb(opts: {
         if (first) write(INTRO_KEY, true);
         haptic(18);
         placeRef.current = null;
-        void eng.collectOrb(ORB_KINDS[result.orb.mood].glow);
+        void eng.collectOrb(ORB_KINDS[result.orb.mood].body);
         setFound({ orb: result.orb, first });
       } else if (result.refused === "taken" || result.refused === "missing") {
         eng.setOrb(null);

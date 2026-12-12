@@ -13,7 +13,8 @@ async function load(file, dependencies, names) {
   vm.runInNewContext(`${source}\nglobalThis.api={${names.join(",")}};`, context);
   return context.api;
 }
-const trail = await load("../lib/beach/bamboo-trail.ts", {}, ["BAMBOO_BOUNDS", "BAMBOO_PAVILIONS", "SECRET_GARDEN_ZONES", "TRAIL_POLYLINES", "groundHeight", "bambooFloorHeight", "pavilionWorld", "pavilionHalf", "pavilionStepSign", "PAVILION_STEP_LENGTH"]);
+const trail = await load("../lib/beach/bamboo-trail.ts", {}, ["BAMBOO_BOUNDS", "BAMBOO_PAVILIONS", "SECRET_GARDEN_ZONES", "TRAIL_POLYLINES", "groundHeight", "bambooFloorHeight", "pavilionWorld", "pavilionHalf", "pavilionStepSign", "PAVILION_STEP_LENGTH",
+  "BAMBOO_FENCES", "FENCE_OFFSET", "TRAIL_ENTRANCE", "TRAIL_WALK_HALF", "nearestOnTrail"]);
 const terrain = await load("../lib/beach/bamboo-terrain.ts", trail, ["BAMBOO_TERRAIN_GRID", "bambooTerrainHeight", "createHeightfieldData", "sampleHeightfield"]);
 const fine = terrain.createHeightfieldData(terrain.BAMBOO_TERRAIN_GRID, terrain.bambooTerrainHeight);
 const outerGrid = { minX: -100, maxX: 100, minZ: -60, maxZ: 180, cell: 6 };
@@ -49,6 +50,28 @@ function pathSamples() {
   }
   return samples;
 }
+
+test("both entrance fences follow the visible slope and leave the fork open", () => {
+  const [[, start], [, fork]] = trail.TRAIL_ENTRANCE;
+  const loop = trail.TRAIL_POLYLINES.find(line => line.id === "loop");
+  for (const x of [-trail.FENCE_OFFSET, trail.FENCE_OFFSET]) {
+    const runs = trail.BAMBOO_FENCES.filter(run => run.ax === x && run.bx === x && run.az >= start && run.bz <= fork);
+    let end = start;
+    for (const { az, bz } of runs) {
+      assert.equal(az, end, "no missing entrance rail");
+      const a = trail.groundHeight(x, az), b = trail.groundHeight(x, bz);
+      for (let step = 0; step <= 10; step++) {
+        const t = step / 10, z = az + (bz - az) * t;
+        const lowerRail = .30 + a + (b - a) * t;
+        const clearance = lowerRail - heightAt(x, z);
+        assert.ok(clearance >= .1 && clearance <= .5, `rail at ${x}, ${z} sits ${clearance} m above the path`);
+      }
+      end = bz;
+    }
+    const gap = trail.nearestOnTrail(x, end, [loop]).distance - trail.TRAIL_WALK_HALF;
+    assert.ok(gap >= 0 && gap < .5, "rails meet the fork without blocking turns");
+  }
+});
 
 test("uphill, downhill and stationary feet match the highest visible terrain triangle", t => {
   const samples = pathSamples(); let largestOldDifference = 0, worst = null;

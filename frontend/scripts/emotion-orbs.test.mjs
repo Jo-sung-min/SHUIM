@@ -3,6 +3,7 @@ import { stripTypeScriptTypes } from "node:module";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as THREE from "three";
 
 const strip = (typed) => stripTypeScriptTypes(typed, { mode: "transform" }).replace(/^import\s.*$/gm, "").replace(/\bexport\s+/g, "");
 const rulesSource = strip(await readFile(new URL("../lib/emotion-orbs.ts", import.meta.url), "utf8"));
@@ -13,6 +14,72 @@ vm.runInNewContext(`${rulesSource}\n${spotsSource}\nglobalThis.orbs = { ORB_KIND
   readOrbToday, orbHash, pickOrbPlace, readOrb, orbTally, orbDayLabel, orbDayShort, orbPlaceLabel, orbSpaceLabel, orbCompanionNote, readAlbumPhoto, ORB_GROUNDS };`, context);
 const o = context.orbs;
 const plain = (value) => JSON.parse(JSON.stringify(value));
+
+const shader = strip(await readFile(new URL("../lib/beach/orb-shader.ts", import.meta.url), "utf8"));
+const light = strip(await readFile(new URL("../lib/beach/emotion-orb.ts", import.meta.url), "utf8"));
+const gradient = () => ({ addColorStop() {} });
+const EmotionOrbLight = vm.runInNewContext(`${shader}\n${light}\nEmotionOrbLight`, {
+  THREE, document: { createElement: () => ({ getContext: () => ({
+    createRadialGradient: gradient, createLinearGradient: gradient, fillRect() {},
+  }) }) },
+});
+
+test("one glass quad keeps its core size on approach and lifts, colours and fades on pickup", async () => {
+  const orb = new EmotionOrbLight(2, 9, -3);
+  const meshes = orb.object.getObjectsByProperty("isMesh", true);
+  assert.equal(meshes.length, 2, "glass and beam");
+  const glass = meshes.find(mesh => mesh.material.isShaderMaterial);
+  assert.equal(glass.geometry.index.count, 6);
+  assert.equal(glass.material.depthWrite, false);
+  const { uFade, uTime, uTint, uRadius } = glass.material.uniforms;
+  assert.equal(uFade.value, 0);
+  orb.update(.7, .7, 0);
+  assert.ok(uFade.value > 0 && uFade.value < 1);
+  const far = glass.scale.x, core = far * uRadius.value;
+  orb.update(.7, 1.4, 1);
+  assert.equal(uFade.value, 1);
+  assert.equal(uTime.value, 1.4);
+  assert.ok(glass.scale.x < far && Math.abs(glass.scale.x * uRadius.value - core) < 1e-6);
+
+  const y = glass.getWorldPosition(new THREE.Vector3()).y;
+  const tint = o.ORB_KINDS[1].glow;
+  let done = false;
+  const pickup = orb.collect(tint).then(() => { done = true; });
+  orb.update(1.2, 2.6, 1);
+  await Promise.resolve();
+  assert.equal(done, false);
+  assert.equal(uTint.value.getHex(), new THREE.Color(tint).getHex());
+  assert.ok(glass.getWorldPosition(new THREE.Vector3()).y > y);
+  assert.ok(uFade.value > 0 && uFade.value < 1);
+  orb.update(.5, 3.1, 1);
+  await pickup;
+  assert.ok(Math.abs(uFade.value) < 1e-6);
+  orb.dispose();
+});
+
+test("leaving during pickup settles the promise and releases each Three.js resource once", async () => {
+  const orb = new EmotionOrbLight(0, 0, 0);
+  new THREE.Scene().add(orb.object);
+  const resources = [];
+  orb.object.traverse(node => {
+    if (!node.material) return;
+    resources.push(node.geometry, node.material);
+    if (node.material.map) resources.push(node.material.map);
+  });
+  assert.equal(orb.object.getObjectsByProperty("isPoints", true).length, 1);
+  assert.equal(resources.filter(r => r.isBufferGeometry).length, 3);
+  assert.equal(resources.filter(r => r.isMaterial).length, 3);
+  assert.equal(resources.filter(r => r.isCanvasTexture).length, 2);
+  const releases = resources.map(() => 0);
+  resources.forEach((resource, i) => resource.addEventListener("dispose", () => releases[i]++));
+  const pickup = orb.collect(o.ORB_KINDS[5].glow);
+  orb.update(.1, .1, 1);
+  orb.dispose();
+  orb.dispose();
+  await pickup;
+  assert.equal(orb.object.parent, null);
+  assert.deepEqual(releases, resources.map(() => 1));
+});
 
 test("five orbs share the mood words of the character and never say 우울", () => {
   assert.deepEqual(plain(o.ORB_MOODS), [1, 2, 3, 4, 5]);
@@ -120,10 +187,12 @@ test("with nowhere to stand the orb waits beside the entrance, and a dev overrid
 });
 
 test("every map has named spots inside its bounds with ids the server accepts", () => {
-  const bounds = { beach: [-22, 22, -15, 63], uyuni: [-22, 22, -50, 55], bamboo: [-55, 44, -4, 115], garden: [-60, 60, -30, 100], cloudspa: [-76, 76, -98, 130], baikal: [-120, 120, -240, 70] };
+  const bounds = { beach: [-22, 22, -15, 63], uyuni: [-22, 22, -50, 55], bamboo: [-55, 44, -4, 115], garden: [-60, 60, -30, 100], cloudspa: [-76, 76, -98, 130], baikal: [-120, 120, -240, 70], seahideout: [-15, 27, -13, 15] };
   assert.deepEqual(Object.keys(o.ORB_GROUNDS).sort(), Object.keys(bounds).sort());
   for (const [map, ground] of Object.entries(o.ORB_GROUNDS)) {
-    assert.ok(ground.spots.length >= 6, `${map} has enough spots`);
+    if (map === "seahideout") {
+      for (const id of ["shore-path", "hideout-entry", "hideout-floor"]) assert.ok(ground.spots.some(spot => spot.id === id));
+    } else assert.ok(ground.spots.length >= 6, `${map} has enough spots`);
     assert.equal(new Set(ground.spots.map((s) => s.id)).size, ground.spots.length, `${map} ids are unique`);
     const [minX, maxX, minZ, maxZ] = bounds[map];
     for (const spot of ground.spots) {

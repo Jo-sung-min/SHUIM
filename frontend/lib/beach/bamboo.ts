@@ -516,10 +516,16 @@ export class BambooWorld {
     this.materials.push(brushMaterial);
     this.brush = this.buildBrush(brushMaterial);
 
-    this.lanternPoints = [...BAMBOO_PHOTO_LIGHTS, ...BAMBOO_LANTERNS.map((lantern) => ({
-      x: lantern.x, y: lantern.kind === "stone" ? lantern.y + STONE_LIGHT_Y : lantern.y, z: lantern.z,
-      strength: lantern.pavilionId === "summit" ? .65 : 1,
-    }))];
+    // Keep the paper lanterns and halos on their posts. Bias their two existing
+    // light samples inward so seated visitors share a soft pool of light.
+    const deck = BAMBOO_PAVILIONS.find(p => p.kind === "deck")!;
+    this.lanternPoints = [...BAMBOO_PHOTO_LIGHTS, ...BAMBOO_LANTERNS.map(lantern =>
+      lantern.pavilionId === deck.id ? {
+        x: THREE.MathUtils.lerp(deck.x, lantern.x, .6), y: lantern.y + .9,
+        z: THREE.MathUtils.lerp(deck.z, lantern.z, .25) + .65, color: 0xffcc98, strength: 1.45,
+      } : {
+        x: lantern.x, y: lantern.kind === "stone" ? lantern.y + STONE_LIGHT_Y : lantern.y, z: lantern.z,
+      })];
     this.windows = this.buildLanterns();
     this.glow = this.buildGlow();
     this.fireflies = this.buildFireflies();
