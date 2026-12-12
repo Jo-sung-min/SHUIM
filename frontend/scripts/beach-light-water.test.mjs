@@ -14,8 +14,8 @@ const load = async (path, exports, globals = {}) => {
   return context.api;
 };
 const { HORIZON_MELT } = await load("../lib/beach/sky-shader.ts", "HORIZON_MELT");
-const { BeachUltraSea } = await load("../lib/beach/ultra-sea.ts", "BeachUltraSea", { HORIZON_MELT });
-const { sandHeight } = await load("../lib/beach/shore-terrain.ts", "sandHeight");
+const { BeachUltraSea, SAND_SHORE_PARS } = await load("../lib/beach/ultra-sea.ts", "BeachUltraSea, SAND_SHORE_PARS", { HORIZON_MELT });
+const { sandHeight, BEACH_EDGE_Z } = await load("../lib/beach/shore-terrain.ts", "sandHeight, BEACH_EDGE_Z");
 
 function fixture(tier = "mobile") {
   // Starting the scene and changing daylight must never allocate/render/read GPU
@@ -75,15 +75,46 @@ test("the actual shoreline shader follows the terrain height so the transparent 
   water.dispose();
 });
 
+test("swell travels shoreward and washes over the sloping sand without flooding the flat beach", () => {
+  const { water } = fixture();
+  const source = water.surface.material.vertexShader.match(/vec4\s+shoreSwell\s*\([^)]*\)\s*\{([\s\S]*?)\n\s*\}/);
+  assert.ok(source && SAND_SHORE_PARS.includes(source[0]), "water and wet sand share the same swell");
+  // Evaluate the shader's scalar arithmetic, including its actual phase and envelope.
+  const swell = new Function("clamp", "smoothstep", "vec4", `
+    const { min, max, sin, cos } = Math;
+    return (x, z, t) => { ${source[1].replace(/\bfloat\s+/g, "let ")} };
+  `)(THREE.MathUtils.clamp, (a, b, x) => THREE.MathUtils.smoothstep(x, a, b), height => height);
+  const sea = water.surface.uniforms.uSeaY.value;
+  for (const x of [-16, 0, 16]) {
+    let forward = 0, reverse = 0, high = -Infinity, low = Infinity;
+    for (let i = 0; i < 300; i++) {
+      const t = i / 10, offshore = swell(x, -10, t);
+      // A crest takes roughly 0.75 seconds to travel one metre toward land.
+      forward += (swell(x, -9, t + .75) - offshore) ** 2;
+      reverse += (swell(x, -9, t - .75) - offshore) ** 2;
+      high = Math.max(high, sea + swell(x, -1.9, t));
+      low = Math.min(low, sea + swell(x, -3.9, t));
+      assert.ok(sea + swell(x, BEACH_EDGE_Z, t) < sandHeight(BEACH_EDGE_Z) - .021, "allow room for small ripples");
+    }
+    assert.ok(forward < reverse * .25, `swells move toward +Z at x=${x}`);
+    assert.ok(high > sandHeight(-1.9) && low < sandHeight(-3.9), `at least two metres of run-up at x=${x}`);
+  }
+  water.dispose();
+});
+
 test("disposing water releases only its own resources and is safe twice", () => {
   const { scene, photo, water } = fixture();
-  let textureDisposals = 0, materialDisposals = 0, geometryDisposals = 0;
+  let textureDisposals = 0, grainDisposals = 0, materialDisposals = 0, geometryDisposals = 0;
+  const grain = water.surface.uniforms.uGrain.value;
+  assert.ok(grain.image.data.byteLength <= 8192 && grain.generateMipmaps);
+  grain.addEventListener("dispose", () => grainDisposals++);
   photo.addEventListener("dispose", () => textureDisposals++);
   water.surface.material.addEventListener("dispose", () => materialDisposals++);
   water.surface.mesh.geometry.addEventListener("dispose", () => geometryDisposals++);
   water.dispose(); water.dispose();
   assert.equal(scene.children.length, 0);
   assert.equal(textureDisposals, 0);
+  assert.equal(grainDisposals, 1);
   assert.equal(materialDisposals, 1);
   assert.equal(geometryDisposals, 1);
 });

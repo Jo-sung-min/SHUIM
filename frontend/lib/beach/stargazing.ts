@@ -3,10 +3,11 @@ import * as THREE from "three";
 export const STARGAZING = {
   id: "starlight", x: 7, z: 7, capacity: 8,
   feetRadius: 2.65, approachRadius: 3.8, nearRadius: 4.6,
+  blanketFeetRadius: 2.85, blanketRadius: 3.1, blanketY: 0.082,
   avatarY: 0.125,
 } as const;
 
-export interface StargazingSlot { slot: number; spotId: string; x: number; z: number; yaw: number; avatarY?: number; incline?: number; roll?: number }
+export interface StargazingSlot { slot: number; spotId: string; x: number; z: number; yaw: number; avatarY?: number; incline?: number; roll?: number; faceUp?: boolean }
 export interface StargazingState { near: boolean; lying: boolean; occupied: number; capacity: number }
 
 export function stargazingSlot(slot: number): StargazingSlot | null {
@@ -39,10 +40,49 @@ export function stargazingApproach(x: number, z: number) {
 }
 
 /** Fit the entire circle even in a narrow desktop window, independently of device detection. */
-export function stargazingCameraDistance(fov: number, aspect: number, elevation: number) {
+export function stargazingCameraDistance(fov: number, aspect: number, elevation: number, blanket = false) {
   const halfFov = THREE.MathUtils.degToRad(fov) / 2;
   const narrow = Math.max(0.1, Math.min(1, aspect));
+  if (blanket) {
+    // Fit the embroidered hem even when one side tilts towards the viewer.
+    const radius = STARGAZING.blanketRadius + 0.32;
+    const halfHeight = Math.tan(halfFov) * 0.89;
+    const side = Math.hypot(1 / (halfHeight * narrow), Math.cos(elevation));
+    const front = Math.sin(elevation) / halfHeight + Math.cos(elevation);
+    return radius * Math.max(side, front);
+  }
   return Math.max(9, 3.9 / (Math.tan(halfFov) * narrow) + 3.5 * Math.cos(elevation));
+}
+
+/** The beach uses one continuous woven surface. Keep the resting area level
+ * with both avatar rigs, rolling only the bound edge down onto the sand. */
+function beachBlanket(texture: THREE.Texture) {
+  const { blanketRadius: r, blanketY: y } = STARGAZING;
+  const positions = [0, y, 0], uvs = [0.497, 0.507], indices: number[] = [];
+  const sections = 160;
+  const rings = [[r - 0.14, y], [r - 0.055, y + 0.006], [r, 0.063], [r + 0.02, 0.012]];
+  for (const [row, [radius, height]] of rings.entries()) {
+    for (let i = 0; i < sections; i++) {
+      const a = i * 2 * Math.PI / sections, x = Math.sin(a), z = Math.cos(a);
+      const ripple = Math.sin(7 * a) * 0.013 + Math.sin(19 * a) * 0.006;
+      positions.push(x * (radius + ripple), height + (row === 0 ? 0 : ripple * 0.32), z * (radius + ripple));
+      uvs.push(0.497 + x * 0.492 * radius / r, 0.507 - z * 0.49 * radius / r);
+      const start = 1 + row * sections, here = start + i, next = start + (i + 1) % sections;
+      if (row === 0) indices.push(0, here, next);
+      else indices.push(here - sections, here, next, here - sections, next, next - sections);
+    }
+  }
+  const cloth = new THREE.BufferGeometry();
+  cloth.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  cloth.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  cloth.setIndex(indices);
+  cloth.computeVertexNormals();
+  const blanket = new THREE.Mesh(cloth, new THREE.MeshStandardMaterial({
+    map: texture, color: 0xf8f1e7, roughness: 1, emissiveMap: texture, emissive: 0xffd9ac, emissiveIntensity: 0.085,
+  }));
+  blanket.name = "beach-moon-blanket";
+  blanket.receiveShadow = true;
+  return blanket;
 }
 
 function roundedMat(width: number, length: number, radius: number) {
@@ -60,11 +100,16 @@ function roundedMat(width: number, length: number, radius: number) {
   return shape;
 }
 
-/** A low rope circle and eight woven mats mark the shared sky-viewing space, without signage. */
-export function buildStargazingZone(scene: THREE.Scene): THREE.Group {
+/** The salt flat retains its separate mats. Only the cove has a beach blanket. */
+export function buildStargazingZone(scene: THREE.Scene, blanket?: THREE.Texture): THREE.Group {
   const group = new THREE.Group();
   group.name = "stargazing-starlight";
   group.position.set(STARGAZING.x, 0, STARGAZING.z);
+  if (blanket) {
+    group.add(beachBlanket(blanket));
+    scene.add(group);
+    return group;
+  }
   const ropeMat = new THREE.MeshStandardMaterial({ color: 0xa88c68, roughness: 1 });
   for (const radius of [3.25, 3.38]) {
     const rope = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.018, 5, 96), ropeMat);

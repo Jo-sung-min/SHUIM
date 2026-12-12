@@ -211,6 +211,34 @@ test("the noon palette remains unchanged while late-night sea and sky lose their
   }
 });
 
+test("mobile cameras skip the entire cabin row at the shore and restore it at the door without moving the lights", () => {
+  const world = new THREE.Scene(), blanket = { x: 7, z: 7 };
+  const mobile = new Cove(world, [], null, blanket, true);
+  mobile.applyDaylight(daylightAt(13));
+  const sun = world.children.find(o => o.isDirectionalLight);
+  assert.equal(sun.shadow.mapSize.width, 1024);
+  const camera = new THREE.PerspectiveCamera(82, 390 / 844, 0.05, 400);
+  camera.position.set(0, 1.6, 2.8);
+  camera.lookAt(0, 1, -2);
+  mobile.update(1, camera);
+  assert.equal(mobile.shelterMeshes.visible, false);
+  assert.equal(world.getObjectByName("shelter-light-wave").parent, world);
+  camera.position.set(0, 1.6, 14);
+  camera.lookAt(0, 2, 26.8);
+  mobile.update(2, camera);
+  assert.equal(mobile.shelterMeshes.visible, true);
+  assert.ok(mobile.shelterMeshes.getObjectByName("shelters-deck"));
+  camera.position.set(7, 12, 7.6);
+  camera.lookAt(7, 0, 7);
+  camera.fov = 68; camera.updateProjectionMatrix();
+  mobile.update(3, camera);
+  assert.equal(mobile.shelterMeshes.visible, false);
+  mobile.applyDaylight(daylightAt(0));
+  const lamps = world.children.filter(o => o.name.startsWith("coastal-lantern-light-"));
+  assert.equal(lamps.length, 4);
+  assert.ok(lamps.some(o => o.position.x === blanket.x && o.position.z === blanket.z && o.position.y > 2 && o.intensity > 0));
+});
+
 test("warm nighttime lamps stay local, use a fixed mobile light budget, and dim in daylight", () => {
   cove.applyDaylight(daylightAt(0));
   const pointLights = [];

@@ -43,7 +43,7 @@ const entranceLanding = (x: number, z: number) => Math.abs(x - 6.5) <= HALF_PASS
 const atCrossing = (x: number, z: number) => Math.abs(x) <= HOT_SPRING_CROSSING.halfWidth && z >= HOT_SPRING_CROSSING.minZ && z <= HOT_SPRING_CROSSING.maxZ;
 
 /** Each bath is a sloped bowl: a visitor can wade in from any direction. */
-const BOWL_RUN = 0.97, BOWL_FLOOR_RADIUS = HOT_SPRING.poolRadius - BOWL_RUN, RIM_LIP = 0.07;
+const BOWL_RUN = 0.97, BOWL_FLOOR_RADIUS = HOT_SPRING.poolRadius - BOWL_RUN;
 // The back wall of the first terrace: the curtain the upper baths pour over.
 const TERRACE_WALL = 6.3, TERRACE_BARRIER = 0.33, TERRACE_BRINK = 0.75, SPILL_DEPTH = 0.52;
 /** 0 at the side of the first bath, 90 degrees straight inland; mirrored left and right. */
@@ -118,14 +118,29 @@ export function hotSpringFloorHeight(x: number, z: number): number | null {
   const owner = terraceBath(x, z);
   if (owner >= 0) {
     const bath = HOT_SPRING_BATHS[owner], radius = Math.hypot(x - bath.x, z - bath.z);
+    let ground: number;
     if (radius < HOT_SPRING.poolRadius) {
       const down = (HOT_SPRING.poolRadius - radius) / BOWL_RUN;
       if (down >= 1) return bath.lift + HOT_SPRING.floorY;
       const scale = HOT_SPRING.poolRadius / radius;
       const rim = HOT_SPRING.deckY - (owner ? hotSpringSpillDepth(bath, bath.x + (x - bath.x) * scale, bath.z + (z - bath.z) * scale) : 0);
-      return bath.lift + rim + (HOT_SPRING.floorY - rim) * down;
+      ground = bath.lift + rim + (HOT_SPRING.floorY - rim) * down;
+    } else ground = bath.lift + HOT_SPRING.deckY - (owner ? hotSpringSpillDepth(bath, x, z) : 0);
+    // Follow the raised shoulders without a vertical snap at the edge.
+    // The level entrance, submerged seats and low stepping stones stay clear.
+    if (radius > 3.84 && radius < 5.56) {
+      const dx = (x - bath.x) / radius, dz = (z - bath.z) / radius;
+      let rise = 0;
+      for (const rock of HIGH_STONES[owner]) {
+        const rx = rock.x - bath.x, rz = rock.z - bath.z;
+        if (rx * dx + rz * dz < 4) continue;
+        const edge = Math.abs(rx * dz - rz * dx);
+        const h = rock.y + rock.sy - HOT_SPRING.deckY - bath.lift;
+        rise = Math.max(rise, h * (1 - smooth((edge - 0.16) / 0.54)));
+      }
+      ground += rise * Math.max(0, 1 - Math.abs(radius - 4.7) / 0.86);
     }
-    return bath.lift + HOT_SPRING.deckY - (owner ? hotSpringSpillDepth(bath, x, z) : 0);
+    return ground;
   }
   return seaLedgeHeight(x, z);
 }
@@ -439,6 +454,175 @@ function cascadeGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
+/** Water-worn shoulders, a darker wet foot and pale mineral deposits on top.
+ * Warp shared vertices in object space to keep adjacent faces watertight. */
+function bathStone() {
+  const rock = new THREE.IcosahedronGeometry(1, 1);
+  const pos = rock.getAttribute("position"), normals = rock.getAttribute("normal");
+  const colors = new Float32Array(pos.count * 3);
+  const n = new THREE.Vector3();
+  const round = (f: number) => Math.sign(f) * Math.pow(Math.abs(f), 0.79);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const grain = Math.sin(3.7 * x - 2.2 * z + y) * Math.cos(4.3 * z + 1.6 * y);
+    const size = 1 + grain * 0.092;
+    pos.setXYZ(i, round(x) * size + y * 0.07, round(y) + grain * 0.065 - x * 0.09, round(z) * size);
+    n.set(x * (0.45 + x * x), y * (0.45 + y * y), z * (0.45 + z * z)).normalize();
+    normals.setXYZ(i, n.x, n.y, n.z);
+    const dry = smooth((y + 0.27) / 1.12);
+    colors.set([0.48 + dry * 0.56, 0.52 + dry * 0.51, 0.54 + dry * 0.43], i * 3);
+  }
+  rock.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  return rock;
+}
+
+/** The water-facing side descends into the bath. The seaward stones have
+ * their volume below eye level, with taller groups in the sheltered corners. */
+function bathRim(bath: { x: number; z: number; lift: number }): Transform[] {
+  const stones: Transform[] = [];
+  const count = 36;
+  for (let i = 0; i < count; i++) {
+    const key = i * 5.7 + bath.x;
+    const angle = i * TAU / count + 0.018 * Math.sin(key * 3.1);
+    if (bath.lift && apart(angle, angleTowardFirst(bath)) < degrees(20)) continue;
+    const dx = Math.cos(angle), dz = Math.sin(angle);
+    const shoulder = Math.sin(key * 1.9), radius = 4.73 + Math.sin(key) * 0.074;
+    const underFalls = !bath.lift && dz > 0 && Math.abs(Math.abs(dx) - 0.605) < 0.265;
+    const opening = underFalls || dz < -0.16 || Math.abs(dx) < 0.24 || Math.abs(dz) < 0.19;
+    const height = opening ? 0.095 + shoulder * 0.018 : 0.33 + 0.14 * shoulder;
+    const sy = 0.42 + height * 0.53 + Math.sin(key * 1.2) * 0.054;
+    stones.push({
+      x: bath.x + dx * radius, y: HOT_SPRING.deckY + bath.lift + height - sy, z: bath.z + dz * radius,
+      sx: underFalls ? 0.4 : 0.615 + Math.cos(key * 1.02) * 0.089, sy, sz: 0.645 + 0.1 * Math.sin(key * 3.2),
+      yaw: -angle + Math.sin(key * 1.68) * 0.29 + (i % 2 ? Math.PI : 0), tilt: 0.085 * shoulder,
+    });
+  }
+  return stones;
+}
+
+const BATH_STONES = HOT_SPRING_BATHS.map(bathRim);
+const HIGH_STONES = BATH_STONES.map((stones, i) =>
+  stones.filter(rock => rock.y + rock.sy > HOT_SPRING.deckY + HOT_SPRING_BATHS[i].lift + 0.15));
+
+/** One static, vertex-coloured garden for all three terraces. Plant roots follow
+ * the cliff profile, leaving the spillways, stair and sea-facing opening clear. */
+function terraceGarden() {
+  const positions: number[] = [], colors: number[] = [], indices: number[] = [];
+  let seed = 912;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const vertex = (p: THREE.Vector3, color: THREE.Color, light: number) => {
+    colors.push(color.r * light, color.g * light, color.b * light);
+    positions.push(p.x, p.y, p.z);
+  };
+  const bark = new THREE.Color(0x654033);
+  function limb(from: THREE.Vector3, to: THREE.Vector3, r: number, tip: number) {
+    const axis = to.clone().sub(from).normalize();
+    const u = axis.clone().cross(new THREE.Vector3(0, 0, 1)).normalize(), v = axis.clone().cross(u);
+    const base = positions.length / 3;
+    for (let i = 0; i < 5; i++) {
+      const angle = TAU * i / 5;
+      const normal = u.clone().multiplyScalar(Math.cos(angle)).addScaledVector(v, Math.sin(angle));
+      vertex(from.clone().addScaledVector(normal, r), bark, 0.64 + normal.y * 0.25);
+      vertex(to.clone().addScaledVector(normal, tip), bark, 0.88 + normal.y * 0.3);
+      const a = base + i * 2, b = base + ((i + 1) % 5) * 2;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  // Single folded, tapered leaves. The light tips make silhouettes readable over rock.
+  function leaf(base: THREE.Vector3, angle: number, span: number, width: number, rise: number, bend: number, color: THREE.Color, light: number) {
+    const x = Math.cos(angle), z = Math.sin(angle), start = positions.length / 3;
+    const mid = new THREE.Vector3(base.x + x * span * 0.45, base.y + rise * 0.48 + bend, base.z + z * span * 0.45);
+    vertex(base, color, light * 0.44);
+    vertex(mid.clone().add(new THREE.Vector3(z * width, width * 0.45, -x * width)), color, light);
+    vertex(mid.clone().add(new THREE.Vector3(-z * width, -width * 0.45, x * width)), color, light * 0.76);
+    vertex(new THREE.Vector3(base.x + x * span, base.y + rise, base.z + z * span), color, light * 1.25);
+    indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
+  }
+  const greens = [0x295b47, 0x487657, 0x79a05a, 0xa7b966].map(hex => new THREE.Color(hex));
+  const autumn = [0x972738, 0xc4392d, 0xe9572e, 0xff9343].map(hex => new THREE.Color(hex));
+  function maple(root: THREE.Vector3, side: number, scale: number, palette: THREE.Color[], tufts = 12) {
+    const point = (x: number, y: number, z: number) => root.clone().add(new THREE.Vector3(x * side, y, z).multiplyScalar(scale));
+    const bend = point(-0.26, 0.88, 0.16), fork = point(0.25, 1.7, 0.08);
+    limb(root, bend, 0.19 * scale, 0.14 * scale);
+    limb(bend, fork, 0.15 * scale, 0.095 * scale);
+    for (const [x, y, z] of [[-1.24, 1.34, -0.2], [1.45, 1.84, 0.3], [-0.72, 2.08, 0.6], [0.37, 2.26, -0.8], [0.64, 2.8, 0.3]]) {
+      const elbow = point(x * 0.7, y - 0.25, z * 0.5), end = point(x, y, z);
+      limb(y < 1.6 ? bend : fork, elbow, 0.08 * scale, 0.047 * scale);
+      limb(elbow, end, 0.05 * scale, 0.022 * scale);
+      for (let j = 0; j < tufts; j++) {
+        const a = j * 2.4, radius = Math.sqrt((j + 0.5) / tufts);
+        const tuft = point(x + Math.cos(a) * radius, y + 0.33 - radius * 0.38 + random() * 0.22, z + Math.sin(a) * radius * 0.85);
+        limb(end, tuft, 0.025 * scale, 0.009 * scale);
+        for (let i = 0; i < 15; i++) {
+          const sun = random();
+          leaf(tuft, i * 2.4 + a, (0.17 + random() * 0.43) * scale, 0.135 * scale, (sun - 0.59) * 0.52 * scale, 0.07 * scale,
+            palette[Math.floor((sun * 0.55 + random() * 0.45) * 4)], 0.78 + sun * 0.37);
+        }
+      }
+    }
+  }
+  const anchor = (side: number, angle: number, station: number) => {
+    const p = cliffPoint(degrees(angle), station, side);
+    return new THREE.Vector3(p.x, p.y, p.z);
+  };
+  maple(anchor(1, 73, 6), -1, 1.12, autumn);
+  maple(anchor(-1, 30, 6), 1, 1.03, greens);
+  // Small banks of sword ferns at the foot of the rock, with trailing foliage
+  // at the ledges. Leave a break in each bank where the waterfalls land.
+  for (const side of [-1, 1]) {
+    for (const angle of [21, 25, 28, 31, 34, 37, 68, 71, 74, 77, 80]) {
+      for (const station of [0, 3, 6]) {
+        const root = anchor(side, angle, station);
+        const size = (0.48 + random() * 0.56) * (station === 3 ? 0.66 : 1);
+        for (let i = 0; i < 18; i++) {
+          const lift = random(), drop = station === 0 ? 0 : 0.72;
+          leaf(root, i * 2.4, (1.04 - lift * 0.65) * size, size * 0.092, (lift * 1.26 - drop) * size,
+            0.19 * size, greens[Math.floor(random() * 4)], 0.65 + lift * 0.45);
+        }
+      }
+    }
+  }
+  // Frame the horizon from the pool without putting trunks in the walking area.
+  for (const side of [-1, 1]) {
+    const x = side * 6.4, z = HOT_SPRING.z - 3.74;
+    const y = seaLedgeHeight(x, z) ?? HOT_SPRING.deckY;
+    for (let j = 0; j < 6; j++) {
+      const base = new THREE.Vector3(x + side * j * 0.21, y - 0.05, z + j * 0.13);
+      for (let k = 0; k < 18; k++) {
+        const size = 0.54 + random() * 0.42;
+        leaf(base, k * 2.4, size * 0.65, size * 0.095, size * random() * 0.34, 0.12, greens[k % 4], 0.85);
+      }
+    }
+    const bath = bathOnSide(side);
+    maple(new THREE.Vector3(bath.x + side * 2.6, HOT_SPRING.deckY + bath.lift + 0.12, bath.z + 5.86),
+      -side, 1.28, side < 0 ? autumn : greens, 6);
+  }
+  const azalea = [0xd35065, 0xff9689, 0xffd5ba].map(hex => new THREE.Color(hex));
+  function floweringBank(root: THREE.Vector3, scale: number) {
+    for (let i = 0; i < 26; i++) {
+      const a = i * 2.4, rise = 0.24 + random() * 0.58;
+      const spread = (0.98 - 0.64 * rise) * scale;
+      leaf(root, a, spread, 0.12 * scale, rise * scale, 0.09 * scale, greens[i % 4], 1.1);
+      if (i % 3) continue;
+      const flower = new THREE.Vector3(root.x + Math.cos(a) * spread, root.y + rise * scale, root.z + Math.sin(a) * spread);
+      for (let k = 0; k < 5; k++) leaf(flower, k * TAU / 5, 0.105 * scale, 0.043 * scale, 0.03, 0.012, azalea[(i / 3) % 3], 1.16);
+    }
+  }
+  for (const side of [-1, 1]) {
+    const bath = bathOnSide(side);
+    for (const [x, y, z, size] of [[6.44, 18.26, 43.53, 1.02], [5.73, 18.17, 43.95, 0.72], [5.56, 18.36, 48.15, 0.86]]) {
+      floweringBank(new THREE.Vector3(x * side, y, z), size);
+    }
+    for (const offset of [1.9, 2.58, 3.25]) floweringBank(new THREE.Vector3(bath.x + side * offset, 22.24, bath.z + 5.78), 1.05);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 /** Small procedural meshes share textures with the cove; no extra asset download. */
 export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
   const group = new THREE.Group();
@@ -458,7 +642,7 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
   wood.roughness = 0.72;
   const deckWood = cloneSurface(wood);
   // The wood photo is dark: a plain brown tint multiplied it to near black. Values above 1 lift it to warm boards.
-  deckWood.color.setRGB(2.4, 1.75, 1.2);
+  deckWood.color.setRGB(2.12, 1.68, 1.28);
   const fenceWood = cloneSurface(materials.wood ?? wood);
   fenceWood.color.set(0x9c7444);
   fenceWood.roughness = 0.78;
@@ -469,11 +653,23 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
   // One quiet tone under the water, so neither the bench nor the bowl shows through as a shape.
   // Pale and neutral: the milky water shows it faintly, without tinting the bath blue.
   const poolStone = cloneSurface(stone);
-  poolStone.color.setRGB(0.5, 0.52, 0.48);
+  poolStone.color.setRGB(0.35, 0.46, 0.42);
   poolStone.roughness = 0.55;
   poolStone.side = THREE.DoubleSide;
   const cliffFaces = cloneSurface(stone);
   cliffFaces.side = THREE.DoubleSide;
+  cliffFaces.color.multiply(new THREE.Color(0xa6b5ae));
+  cliffFaces.roughness = 0.62;
+  const basalt = cloneSurface(stone);
+  basalt.color.multiply(new THREE.Color(0xb2b5b0));
+  basalt.vertexColors = true;
+  basalt.roughness = 0.44;
+  // A little reflected light from the water and the paper lamps after dark.
+  for (const surface of [cliffFaces, basalt, poolStone, deckWood]) {
+    surface.emissive.set(surface === deckWood ? 0xb67042 : 0x6c8987);
+    surface.emissiveMap = surface.map;
+    surface.emissiveIntensity = 0;
+  }
   const paperGlow = new THREE.MeshBasicMaterial({ color: 0xffdca8, toneMapped: false });
   const glow = new THREE.MeshBasicMaterial({ color: 0xffbc74, toneMapped: false });
   const shadow = new THREE.MeshStandardMaterial({ color: 0x272825, roughness: 1 });
@@ -608,11 +804,10 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
 
   // The back of the first deck belongs to the waterfalls: no screen, lamp or strip stands in front of them.
   const rearOpen = (angle: number) => Math.atan2(Math.sin(angle), Math.abs(Math.cos(angle))) > degrees(16);
-  const rim: Transform[] = [], slats: Transform[] = [], posts: Transform[] = [], rails: Transform[] = [], seams: Transform[] = [], strips: Transform[] = [];
+  const rim = BATH_STONES[0].slice();
+  const slats: Transform[] = [], posts: Transform[] = [], rails: Transform[] = [], seams: Transform[] = [], strips: Transform[] = [];
   for (let index = 0; index < 48; index++) {
     const angle = index * TAU / 48, x = Math.cos(angle), z = Math.sin(angle);
-    // A low lip only: visitors step over it from any side.
-    rim.push({ x: x * 4.8, y: HOT_SPRING.deckY + 0.04, z: 45 + z * 4.8, sx: 0.5, sy: RIM_LIP, sz: 0.38, yaw: -angle });
     if ((x > 0.85 && Math.abs(z * 7.1) < 1.25) || rearOpen(angle)) continue;
     // Warm edge lighting sits below the rail, rather than shining into the eyes.
     if (index % 3 === 0) strips.push({ x: x * 6.92, y: HOT_SPRING.deckY + 0.035, z: 45 + z * 6.92, sx: 0.82, sy: 0.025, sz: 0.035, yaw: Math.PI / 2 - angle });
@@ -627,20 +822,42 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
     if (seaFacing(angle) || (x > 0.85 && Math.abs(z * 7.25) < 1.5) || rearOpen(angle)) continue;
     posts.push({ x: x * 7.28, y: HOT_SPRING.deckY + 0.85, z: 45 + z * 7.28, sx: 0.18, sy: 1.78, sz: 0.18, yaw: Math.PI / 2 - angle });
     for (const y of [HOT_SPRING.deckY + 0.25, HOT_SPRING.deckY + 1.16, HOT_SPRING.deckY + 1.68]) rails.push({ x: x * 7.25, y, z: 45 + z * 7.25, sx: 1.45, sy: 0.085, sz: 0.14, yaw: Math.PI / 2 - angle });
-    if (index % 4 === 1) lanterns.push({ x: x * 6.65, y: HOT_SPRING.deckY + DECK_LANTERN.lift, z: 45 + z * 6.65, ...DECK_LANTERN.size });
   }
   for (let index = 0; index < 80; index++) {
     const angle = GAP_ANGLE / 2 + (TAU - GAP_ANGLE) * index / 79;
     const reach = shapedRim(angle) - 0.03, middle = (4.635 + reach) / 2;
     seams.push({ x: Math.cos(angle) * middle, y: HOT_SPRING.deckY + 0.003, z: 45 + Math.sin(angle) * middle, sx: 0.018, sy: 0.006, sz: reach - 4.635, yaw: Math.PI / 2 - angle });
   }
-  // A low row along the open sea side: small enough to leave the view, and they are what the water reflects.
-  for (let index = 0; index < 7; index++) {
-    const angle = -Math.PI / 2 + (index - 3) * degrees(19);
-    lanterns.push({ x: Math.cos(angle) * 6.82, y: HOT_SPRING.deckY + DECK_LANTERN.lift, z: 45 + Math.sin(angle) * 6.82, ...DECK_LANTERN.size });
+  // No fixtures across the horizon. Only a wash of light on the decking.
+  const recessed = [-2, -1, 0, 1, 2].map(i => {
+    const a = i * degrees(24);
+    return { x: Math.sin(a) * 6.92, y: HOT_SPRING.deckY + 0.022, z: HOT_SPRING.z - Math.cos(a) * 6.92,
+      sx: 3.1, sy: 1.6, sz: 1, tilt: -Math.PI / 2, yaw: -a };
+  });
+  // Tuck pairs into the planting pockets beside the falls, clear of the stairs.
+  for (const side of [-1, 1]) {
+    for (const [x, z] of [[1.39, 51.55], [5.05, 47.97], [6.16, 43.31]]) {
+      lanterns.push({ x: x * side, y: HOT_SPRING.deckY + DECK_LANTERN.lift, z, ...DECK_LANTERN.size });
+    }
+    // Weathered outcrops hug the wall behind the ferns, not the walking path.
+    for (const [x, z, r, h] of [[6.65, 43.61, 0.68, 0.53], [5.71, 43.93, 0.4, 0.29], [6.03, 43.74, 0.48, 0.65]]) {
+      rim.push({ x: side * x, y: HOT_SPRING.deckY - 0.19, z, sx: r, sy: h, sz: r * 0.76, yaw: z });
+    }
+    for (const [azimuth, width, height] of [[21, 0.76, 0.71], [27, 0.58, 0.45], [32, 0.87, 0.95], [37, 0.47, 0.44], [73, 0.55, 0.64]]) {
+      const a = degrees(azimuth), r = hotSpringTerraceRim(a) + 0.19;
+      rim.push({ x: side * Math.cos(a) * r, y: HOT_SPRING.deckY + 0.04, z: HOT_SPRING.z + Math.sin(a) * r, sx: width * 0.79, sy: height, sz: width, yaw: -side * a, tilt: 0.22 * Math.sin(azimuth) });
+    }
   }
-  const rockGeometry = new THREE.IcosahedronGeometry(1, 1);
-  instances("onsen-natural-rim-stones", rockGeometry, stone, rim);
+  const rockGeometry = bathStone();
+  const rimStones = (name: string, blocks: Transform[], parent: THREE.Group) => {
+    const objects = instances(name, rockGeometry, basalt, blocks, parent);
+    const tint = new THREE.Color();
+    for (let i = 0; i < objects.count; i++) {
+      const value = 0.85 + Math.sin(i * 8.27) * 0.19, warm = Math.cos(i * 5.1) * 0.11;
+      objects.setColorAt(i, tint.setRGB(value + warm, value, value - warm));
+    }
+  };
+  rimStones("onsen-natural-rim-stones", rim, group);
   const box = new THREE.BoxGeometry(1, 1, 1);
   const screen = instances("onsen-bamboo-screen", new THREE.CylinderGeometry(0.5, 0.5, 1, 6, 1, true), bamboo, slats);
   const bambooTint = new THREE.Color();
@@ -668,7 +885,7 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   });
   const pool = new THREE.PlaneGeometry(1, 1);
-  instances("onsen-lantern-light-pools", pool, lanternPools, lanterns.filter(isDeckLantern).map(lanternPool)).renderOrder = 2;
+  instances("onsen-lantern-light-pools", pool, lanternPools, [...lanterns.filter(isDeckLantern).map(lanternPool), ...recessed]).renderOrder = 2;
 
   // Milky mineral water by day: a soft white veil the bath floor shows faintly through, thinner at the rim.
   // At night it turns to dim, still-milky glass that breaks each lantern into shivering streaks.
@@ -678,44 +895,62 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
     fragmentShader: `
       #define LAMPS ${lamps.length}
       uniform float uTime; uniform float uNight; uniform vec3 uLamps[LAMPS]; varying vec3 vWorld;
-      float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 q) {
+      // Return height and its analytic slope together, so a ripple never
+      // needs two more samples for the normal on a phone.
+      vec3 ripple(vec2 q) {
         vec2 i = floor(q), f = fract(q);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-      }
-      float surface(vec2 q) {
-        return noise(q * 2.6 + uTime * 0.21) + noise(q * 5.3 - uTime * 0.33) * 0.6 + noise(q * 11.0 + uTime * 0.47) * 0.32;
+        vec4 h = fract(sin((i.x + vec4(0,1,0,1)) * 127.1 + (i.y + vec4(0,0,1,1)) * 311.7) * 43758.5453);
+        vec2 w = f * f * (3.0 - 2.0 * f);
+        float k = h.x - h.y - h.z + h.w;
+        vec2 slope = (h.yz - h.x + k * w.yx) * (6.0 * f * (1.0 - f));
+        return vec3(h.x + dot(h.yz - h.x, w) + k * w.x * w.y, slope);
       }
       void main() {
         vec2 p = vWorld.xz - ${center};
-        float swell = sin(dot(p, vec2(0.83, 0.41)) * 1.7 + uTime * 0.31)
-          + sin(dot(p, vec2(-0.37, 0.93)) * 2.3 - uTime * 0.23)
-          + sin(dot(p, vec2(0.64, -0.77)) * 3.1 + uTime * 0.17);
-        float rim = smoothstep(3.4, 4.4, length(p));
+        float radius = length(p);
+        float rim = smoothstep(2.5, 4.32, radius);
         float night = smoothstep(0.15, 0.75, uNight);
-        float height = surface(vWorld.xz);
-        vec3 normal = normalize(vec3((height - surface(vWorld.xz + vec2(0.05, 0.0))) * 0.75, 1.0, (height - surface(vWorld.xz + vec2(0.0, 0.05))) * 0.75));
+        vec3 cloud = ripple(p * 0.62 + vec2(uTime * 0.052, -uTime * 0.044));
+        vec3 wave = ripple(p * 2.55 + vec2(-0.27, 0.12) * uTime + cloud.x * 0.62);
+        vec3 grain = ripple(p * 7.2 + vec2(0.23, -0.48) * uTime + wave.x * 0.42);
+        // Two expanding, broken wave fronts follow the real landing arcs.
+        float fall = length(vec2(abs(p.x), p.y) - normalize(vec2(${Math.abs(UPPER_BATHS[0].x)}, ${(UPPER_BATHS[0].z - HOT_SPRING.z).toFixed(1)})) * ${FALL_LANDING});
+        float front = sin(fall * 15.0 - uTime * 4.4 + wave.x * 2.0)
+          * (1.0 - smoothstep(0.6, 3.1, fall)) * (1.0 - step(20.0, vWorld.y));
+        vec2 slope = wave.yz * 0.088 + grain.yz * 0.055 + cloud.yz * 0.03;
+        slope.y += front * 0.084;
+        vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
         vec3 view = normalize(vWorld - cameraPosition), mirrored = reflect(view, normal);
-        float grazing = pow(1.0 - max(0.0, dot(-view, normal)), 5.0);
-        float haze = noise(p * 0.55 + vec2(uTime * 0.05, -uTime * 0.04)) * 0.6 + noise(p * 1.3 - uTime * 0.07) * 0.4;
-        // milky white with a faint jade cast; slow clouds of suspended minerals drift through it
-        vec3 day = vec3(0.74, 0.83, 0.79) * (1.0 + swell * 0.012) * mix(0.95, 1.04, smoothstep(0.3, 0.8, haze));
-        // the surface still reads as water: soft ripple light and a sky sheen toward grazing angles
-        day *= 0.94 + 0.12 * smoothstep(0.6, 1.4, height);
-        day += vec3(0.12, 0.13, 0.13) * grazing;
-        vec3 dark = vec3(0.075, 0.08, 0.075) * (1.0 + swell * 0.03) + vec3(0.05, 0.06, 0.08) * grazing * 0.8;
-        dark = mix(dark, vec3(0.17, 0.17, 0.165), smoothstep(0.35, 0.85, haze) * 0.3);
-        float shimmer = 0.0;
-        for (int i = 0; i < LAMPS; i++) shimmer += pow(max(0.0, dot(mirrored, normalize(uLamps[i] - vWorld))), 700.0);
-        vec3 water = mix(day, dark, night) + vec3(1.0, 0.74, 0.38) * smoothstep(0.08, 0.9, shimmer) * night;
-        // translucent: the floor shows faintly through the middle, more where the water thins at the rim
-        float veil = mix(mix(0.86, 0.7, rim), 0.92, night) + grazing * 0.2;
-        gl_FragColor = vec4(water, min(veil, 0.95));
+        float grazing = pow(1.0 - clamp(dot(-view, normal), 0.0, 1.0), 3.0);
+        float cream = smoothstep(0.12, 0.9, cloud.x * 0.78 + wave.x * 0.22) * (1.0 - rim * 0.9);
+        vec3 day = mix(vec3(0.16, 0.61, 0.56), vec3(0.86, 0.94, 0.85), 0.24 + cream * 0.76);
+        vec3 dark = mix(vec3(0.019, 0.066, 0.076), vec3(0.17, 0.27, 0.24), 0.12 + cream * 0.65);
+        vec3 water = mix(day, dark, night) * (0.92 + wave.x * 0.14 + front * 0.09 - rim * 0.28);
+        // A narrow contact shadow at the bowl, then sky and broken lamplight.
+        water *= 1.0 - 0.32 * smoothstep(4.02, 4.29, radius + grain.x * 0.05);
+        water += vec3(0.45, 0.54, 0.56) * grazing * (1.0 - night * 0.6);
+        float silver = max(0.0, -mirrored.z) * (1.0 - smoothstep(0.0, 0.23, abs(mirrored.x)));
+        silver *= smoothstep(0.03, 0.20, mirrored.y) * (1.0 - smoothstep(0.22, 0.64, mirrored.y));
+        water += vec3(0.54, 0.66, 0.82) * silver * (0.26 + 0.32 * night);
+        // Alternating dark banks and pale sky break into slivers at glancing angles.
+        float reflectedBank = 1.0 - smoothstep(0.10, 0.45, mirrored.y + 0.05 * grain.x);
+        water *= 1.0 - reflectedBank * (0.32 - night * 0.2);
+        float sparkle = smoothstep(0.135, 0.29, slope.x + slope.y + 0.08 * front);
+        water += vec3(1.0, 0.94, 0.72) * sparkle * (0.8 - 0.53 * night);
+        if (night > 0.001) {
+          float shimmer = 0.0;
+          for (int i = 0; i < LAMPS; i++) {
+            float glint = max(0.0, dot(mirrored, normalize(uLamps[i] - vWorld)));
+            shimmer += smoothstep(0.988, 1.0, glint) + 0.12 * smoothstep(0.949, 1.0, glint);
+          }
+          water += vec3(1.0, 0.54, 0.15) * shimmer * night;
+        }
+        float veil = mix(0.86, 0.7, rim) + grazing * 0.19 + night * 0.045;
+        gl_FragColor = vec4(water, min(veil, 0.96));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
   });
   const water = mesh("onsen-quiet-mineral-water", horizontalRing(0, 4.58, HOT_SPRING.waterY), quietWater("vec2(0.0, 45.0)", lanterns.filter(isDeckLantern).map(lanternLamp)));
   water.renderOrder = 3;
@@ -725,19 +960,24 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
     vertexShader: `
       uniform float uTime; attribute float steamPhase; varying vec2 vUv; varying float vLife;
       void main() {
-        vUv = uv; float life = fract(uTime * 0.052 + steamPhase); vLife = sin(life * 3.14159265);
+        vUv = uv; float life = fract(uTime * (0.105 + steamPhase * 0.045) + steamPhase); vLife = sin(life * 3.14159265);
         vec4 center = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        vec3 drift = vec3(sin(uTime * 0.09 + steamPhase * 9.0) * 0.35, life * 1.3, cos(uTime * 0.08 + steamPhase * 8.0) * 0.2);
+        vec3 drift = vec3(sin(uTime * 0.36 + steamPhase * 9.0) * 0.33, life * 1.72, cos(uTime * 0.21 + steamPhase * 8.0) * 0.28);
         center += modelViewMatrix * vec4(drift, 0.0);
-        center.xy += position.xy * vec2(1.3 + life, 1.15 + life * 1.4);
+        vLife *= smoothstep(0.32, 1.7, -center.z);
+        center.xy += position.xy * vec2(1.43 + life * 1.34, 1.95 + life * 1.23);
         gl_Position = projectionMatrix * center;
       }`,
     fragmentShader: `
       uniform float uTime; uniform float uNight; varying vec2 vUv; varying float vLife;
       void main() {
-        vec2 p = (vUv - 0.5) * 2.0; float edge = pow(max(0.0, 1.0 - dot(p, p)), 2.5);
-        float wisps = 0.65 + 0.18 * sin(p.y * 10.0 + sin(p.x * 8.0 + uTime * 0.15) - uTime * 0.3);
-        gl_FragColor = vec4(0.82, 0.85, 0.80, edge * wisps * vLife * mix(0.10, 0.18, uNight));
+        vec2 p = (vUv - 0.5) * 2.0;
+        float curl = sin(p.y * 5.8 - uTime * 0.72 + p.x * 2.0);
+        float wisp = p.x + 0.16 * curl + 0.06 * sin(p.y * 11.0 + uTime);
+        float edge = max(0.0, 1.0 - dot(p, p));
+        float plume = 0.42 + 0.54 * exp(-7.0 * wisp * wisp) + 0.20 * sin(12.0 * wisp + uTime * 0.6);
+        vec3 mist = mix(vec3(1.0, 0.97, 0.86), vec3(0.85, 0.86, 0.78), uNight);
+        gl_FragColor = vec4(mist, edge * edge * plume * vLife * mix(0.5, 0.30, uNight));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -769,20 +1009,25 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
   const annex = new THREE.Group();
   annex.name = "onsen-upper-bath-details";
   group.add(annex);
+  const foliage = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  mesh("onsen-maples-and-ferns", terraceGarden(), foliage, annex);
   mesh("onsen-upper-decks", horizontalRing(4.57, (angle, center) => apart(angle, angleTowardFirst(center)) < degrees(24) ? 4.57 : upperDeckReach(center, angle), HOT_SPRING.deckY + upperLift, 0, upper), deckWood, annex);
   mesh("onsen-upper-submerged-floors", horizontalRing(0, BOWL_FLOOR_RADIUS + 0.02, HOT_SPRING.floorY + upperLift, 0, upper), poolStone, annex);
   mesh("onsen-upper-pool-walls", bowlGeometry(upper), poolStone, annex);
-  const upperRim: Transform[] = [], upperSeams: Transform[] = [], upperStrips: Transform[] = [], upperLanterns: Transform[] = [], upperVapor: Transform[] = [];
+  const upperRim = BATH_STONES.slice(1).flat();
+  const upperSeams: Transform[] = [], upperStrips: Transform[] = [], upperLanterns: Transform[] = [], upperVapor: Transform[] = [];
   for (const bath of upper) {
     const deck = HOT_SPRING.deckY + bath.lift, front = angleTowardFirst(bath);
+    for (const offset of [1.92, 2.6, 3.26]) {
+      upperRim.push({ x: bath.x + Math.sign(bath.x) * offset, y: deck + 0.02, z: bath.z + 5.9, sx: 0.59, sy: 0.45, sz: 0.72, yaw: offset });
+    }
     for (let index = 0; index < 48; index++) {
       const angle = index * TAU / 48, x = Math.cos(angle), z = Math.sin(angle);
-      if (apart(angle, front) >= degrees(18)) upperRim.push({ x: bath.x + x * 4.8, y: deck + 0.04, z: bath.z + z * 4.8, sx: 0.5, sy: RIM_LIP, sz: 0.38, yaw: -angle });
       if (index % 3 === 0 && apart(angle, front) >= degrees(36) && upperDeckReach(bath, angle) > 7.05) upperStrips.push({ x: bath.x + x * 6.92, y: deck + 0.035, z: bath.z + z * 6.92, sx: 0.82, sy: 0.025, sz: 0.035, yaw: Math.PI / 2 - angle });
     }
     for (let index = 0; index < 32; index++) {
       const angle = index * TAU / 32;
-      if (index % 4 === 1 && apart(angle, front) >= degrees(36) && upperDeckReach(bath, angle) > 6.75) upperLanterns.push({ x: bath.x + Math.cos(angle) * 6.65, y: deck + DECK_LANTERN.lift, z: bath.z + Math.sin(angle) * 6.65, ...DECK_LANTERN.size });
+      if (index % 4 === 1 && !seaFacing(angle) && apart(angle, front) >= degrees(36) && upperDeckReach(bath, angle) > 6.75) upperLanterns.push({ x: bath.x + Math.cos(angle) * 6.65, y: deck + DECK_LANTERN.lift, z: bath.z + Math.sin(angle) * 6.65, ...DECK_LANTERN.size });
     }
     for (let index = 0; index < 80; index++) {
       const angle = index * TAU / 80;
@@ -831,9 +1076,33 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
   instances("onsen-upper-lantern-frames", box, fencePosts, upperLanterns.flatMap(andonFrame));
   instances("onsen-upper-lantern-cores", box, paperGlow, upperLanterns.map(andonCore));
   instances("onsen-upper-lantern-light-pools", pool, lanternPools, upperLanterns.filter(isDeckLantern).map(lanternPool), annex).renderOrder = 2;
-  instances("onsen-upper-rim-stones", rockGeometry, stone, upperRim, annex);
+  rimStones("onsen-upper-rim-stones", upperRim, annex);
   instances("onsen-upper-deck-board-seams", box, shadow, upperSeams, annex);
   instances("onsen-upper-amber-strips", box, glow, upperStrips, annex);
+  // Camera-facing scattering around the paper. A single transparent batch,
+  // even on the stair, and no extra per-pixel lights on the rest of the map.
+  const haloes = new THREE.ShaderMaterial({
+    uniforms: { uNight: darkness },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 center = modelViewMatrix * instanceMatrix[3];
+        center.z += 0.24;
+        center.xy += position.xy * min(3.1 * length(instanceMatrix[1].xyz), max(0.0, -center.z));
+        gl_Position = projectionMatrix * center;
+      }`,
+    fragmentShader: `
+      uniform float uNight; varying vec2 vUv;
+      void main() {
+        vec2 d = vUv - 0.5;
+        float g = max(0.0, 1.0 - 4.0 * dot(d, d));
+        gl_FragColor = vec4(vec3(1.0, 0.54, 0.17), g*g*g * (0.065 + 0.38 * uNight));
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  const lanternHaze = instances("onsen-paper-light-haloes", pool, haloes, [...lanterns.filter(isDeckLantern), ...upperLanterns]);
+  lanternHaze.renderOrder = 6;
   const upperWater = mesh("onsen-upper-quiet-water", horizontalRing(0, 4.58, HOT_SPRING.waterY + upperLift, 0, upper), quietWater(`vec2(vWorld.x < 0.0 ? ${upper[0].x.toFixed(1)} : ${upper[1].x.toFixed(1)}, ${upper[0].z.toFixed(1)})`, upperLanterns.filter(isDeckLantern).map(lanternLamp)), annex);
   upperWater.renderOrder = 3;
   mesh("onsen-waterfall-cliffs", cliffGeometry(), cliffFaces, annex);
@@ -857,14 +1126,14 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
         float sheet = smoothstep(0.42, 0.82, coarse * 0.62 + fine * 0.38);
         float foam = clamp(vFoam * (0.35 + 0.75 * sheet), 0.0, 1.0);
         float ragged = noise(vec2(along * 1.4 - uTime * 0.9, vFlow.x > 0.0 ? 2.0 : 9.0)) * 0.3;
-        float edge = smoothstep(1.0, 0.7 - ragged, abs(vFlow.x));
-        vec3 day = mix(vec3(0.80, 0.84, 0.81), vec3(0.97, 0.98, 0.97), foam);
-        vec3 night = mix(vec3(0.13, 0.14, 0.13), vec3(0.50, 0.52, 0.50), foam);
-        gl_FragColor = vec4(mix(day, night, uNight * 0.9), edge * mix(0.5, 0.95, foam) * vFlow.z);
+        float edge = 1.0 - smoothstep(0.7 - ragged, 1.0, abs(vFlow.x));
+        vec3 day = mix(vec3(0.35, 0.67, 0.65), vec3(1.0, 0.99, 0.95), foam);
+        vec3 night = mix(vec3(0.06, 0.17, 0.19), vec3(0.57, 0.61, 0.58), foam);
+        gl_FragColor = vec4(mix(day, night, uNight), edge * mix(0.52, 0.93, foam) * vFlow.z);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
   });
   mesh("onsen-cascade-water", cascadeGeometry(), cascadeWater, annex).renderOrder = 5;
   const upperSteamGeometry = new THREE.PlaneGeometry(1, 1);
@@ -922,6 +1191,7 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
       if (!camera) return;
       const { x, y, z } = camera.position;
       annex.visible = y > 12;
+      lanternHaze.visible = steam.visible = y > 12;
       const bath = HOT_SPRING_BATHS.reduce((nearest, candidate) => Math.hypot(x - candidate.x, z - candidate.z) < Math.hypot(x - nearest.x, z - nearest.z) ? candidate : nearest);
       poolLight.position.set(bath.x, HOT_SPRING.deckY + bath.lift + 2.7, bath.z);
       if (z > HOT_SPRING.z + ROCK_RADIUS - 1) tunnelLight.position.set(x, y + 1.6, z);
@@ -929,6 +1199,11 @@ export function buildHotSpring(scene: THREE.Scene, materials: Materials = {}) {
     },
     applyDaylight(night: number) {
       darkness.value = clamp(Number.isFinite(night) ? night : 0, 0, 1);
+      const dusk = darkness.value;
+      foliage.color.setRGB(1 - dusk * 0.69, 1 - dusk * 0.78, 1 - dusk * 0.76);
+      basalt.emissiveIntensity = poolStone.emissiveIntensity = 0.32 * dusk;
+      cliffFaces.emissiveIntensity = 0.22 * dusk;
+      deckWood.emissiveIntensity = 0.5 * dusk;
       fireflies.visible = darkness.value > 0.2;
       poolLight.intensity = 3.5 + darkness.value * 6;
       tunnelLight.intensity = 12;

@@ -5,6 +5,7 @@ export function buildNightLights(
   scene: THREE.Scene,
   floorPositions: readonly [number, number][],
   floatingPositions: readonly THREE.Vector3[],
+  blanket?: { x: number; z: number },
 ): { applyDaylight(night: number): void; update(time: number): void } {
   const nightAmount = { value: 0 };
   const time = { value: 0 };
@@ -21,6 +22,15 @@ export function buildNightLights(
     scene.add(light);
     return light;
   });
+
+  // Keep the nearest lantern's halo and pool on the path, and use its light
+  // for soft bounce across all eight faces without adding a fifth point light.
+  if (blanket && lamps.length) {
+    const distance = (light: THREE.PointLight) => Math.hypot(light.position.x - blanket.x, light.position.z - blanket.z);
+    const bounce = lamps.reduce((a, b) => distance(a) < distance(b) ? a : b);
+    bounce.position.set(blanket.x, 2.45, blanket.z);
+    bounce.color.set(0xffdfb3);
+  }
 
   const poolsMaterial = new THREE.ShaderMaterial({
     uniforms: { uNight: nightAmount, uWarm: warm },

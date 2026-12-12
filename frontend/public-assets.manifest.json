@@ -129,6 +129,24 @@
       "contentType": "image/webp"
     },
     {
+      "key": "beach/models/tide-bed-mobile-v1.glb",
+      "bytes": 317892,
+      "sha256": "07bedd2aa906e5e2e367617c6f7556112d19e4726c73490876ba7b3208e1a68d",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "beach/models/tide-sofa-mobile-v1.glb",
+      "bytes": 370788,
+      "sha256": "84a432a18fae2d18c0e1289fb3f0a5ed6ec440ce2684eac459bf9e5f9899f135",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "beach/models/tide-table-mobile-v1.glb",
+      "bytes": 222892,
+      "sha256": "672d6810b1042ac8f5e5b9cec5e8e5a28500ce5ec57f9e0357fbbf63109a91eb",
+      "contentType": "model/gltf-binary"
+    },
+    {
       "key": "beach/models/tripo-female-onsen-mobile-v1.glb",
       "bytes": 649780,
       "sha256": "b6b307e1dbc69ccf9c3fbebc6a4adb3fe1a427b654d549d17e4a9a528bcc2754",
@@ -211,6 +229,24 @@
       "bytes": 10332,
       "sha256": "963a4633f57e3d424448ec09a67eba1197a54397332ca2ad4c145b3fdcff762a",
       "contentType": "image/webp"
+    },
+    {
+      "key": "beach/previews/tide-bed-v1.png",
+      "bytes": 174582,
+      "sha256": "c159a001bbd820e577ceffabeafa7fd2b6b99ff4babe5cdc04a71976a8b3386c",
+      "contentType": "image/png"
+    },
+    {
+      "key": "beach/previews/tide-sofa-v1.png",
+      "bytes": 149668,
+      "sha256": "af2c2e817d7f2b2ed7eb86c4244ed3927a95d87ee06fe698eb8d4dd8a2a33d0c",
+      "contentType": "image/png"
+    },
+    {
+      "key": "beach/previews/tide-table-v1.png",
+      "bytes": 203738,
+      "sha256": "b7bcf18fd39172be02b36434a8b355e75db423f284c29bde7e4947b61b6128b9",
+      "contentType": "image/png"
     },
     {
       "key": "beach/props.png",
@@ -301,6 +337,12 @@
       "bytes": 581360,
       "sha256": "0f1b790e4087223275aaa6fdffdd46a556a26d2af72cd811acf72ba9c21ec1f6",
       "contentType": "image/jpeg"
+    },
+    {
+      "key": "beach/real/moon-tide-woven-v1.webp",
+      "bytes": 364770,
+      "sha256": "8f378f87007b5f626d26bbbc59fc3c186d5ed28607afd51d1f6d45fa71885ba1",
+      "contentType": "image/webp"
     },
     {
       "key": "beach/real/paradise-panorama-v1.webp",

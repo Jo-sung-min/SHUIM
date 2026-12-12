@@ -92,17 +92,79 @@ export const SKY_FRAGMENT = `${SKY_UNIFORMS}
 varying vec3 vDir;
 ${SKY_FUNCTIONS}
 ${HORIZON_MELT}
+// The beach uses a shallow curved cloud deck. The distance to that deck
+// gives the banks on the horizon a much finer scale than the ones overhead.
+float marineNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec4 x = fract((i.x + vec4(0,1,0,1)) * 0.1031);
+  vec4 y = fract((i.y + vec4(0,0,1,1)) * 0.11369);
+  vec4 h = (x + y + 19.19) * (x * 1.7 + y * 0.9);
+  vec4 v = fract((h + x) * (h + y));
+  return mix(mix(v.x, v.y, f.x), mix(v.z, v.w, f.x), f.y);
+}
+
+vec4 marineSky(vec3 d, float night) {
+  float up = max(0.0, d.y);
+  float warm = smoothstep(0.015, 0.31, uSkyHorizon.r - uSkyHorizon.b);
+  float elev = smoothstep(0.0, 0.055, up);
+  float daylight = 1.0 - night;
+  float sunDistance = length(d - uSun);
+  float sunUp = smoothstep(-0.025, 0.05, uSun.y);
+  float facing = max(0.0, dot(d, uSun));
+  float air = 1.0 - exp(-up * mix(3.15, 4.4, warm));
+  vec3 zenith = mix(uSkyTop * vec3(0.78, 0.90, 0.95), vec3(0.155,0.226,0.445), warm * 0.74);
+  vec3 sky = mix(uSkyHorizon, zenith, air);
+  sky += vec3(0.14,0.25,0.18) * warm * exp(-up * 6.2) * elev;
+  sky += uSunColor * (0.07 * exp(-sunDistance * sunDistance / 0.012) * sunUp
+    + elev * exp(-sunDistance * 3.45) * (0.31 + 0.17 * warm) * daylight);
+  if (up < 0.001) return vec4(sky, 0.0);
+
+  // Fine cirrus from the existing panorama. Stay above its cliff tops and
+  // feather out both the polar singularity and the join behind the mountain.
+  float az = atan(d.x, -d.z) / 6.2831853;
+  float strip = (1.0 - smoothstep(0.39, 0.495, abs(az))) * (1.0 - smoothstep(0.66, 0.93, up));
+  vec2 cirrusUv = vec2(az + 0.5 + 0.014 * sin(uTime * 0.01), 0.669 + 0.32 * up);
+  vec3 high = textureLod(uPhoto, cirrusUv, 0.0).rgb;
+  float threads = smoothstep(-0.015, 0.20, high.r - high.b + 0.22 + up * 0.37);
+  sky = mix(sky, high, strip * elev * daylight * (1.0 - warm) * 0.29);
+  sky += mix(vec3(0.13,0.12,0.10), vec3(0.20,0.098,0.068), warm) * threads * strip * elev * (0.14 + 0.86 * daylight);
+
+  vec2 p = d.xz * (2.25 / (0.13 + up)) + vec2(12.4, 5.7) + vec2(0.005, -0.0028) * uTime;
+  mat2 twist = mat2(1.62, 1.28, -1.28, 1.62);
+  float broad = marineNoise(p);
+  vec2 q = twist * p + broad * 0.73;
+  float billow = marineNoise(q);
+  vec2 r = twist * q + 2.3;
+  float detail = marineNoise(r);
+  vec2 fine = twist * r + billow * 0.5;
+  float fringe = marineNoise(fine) * 0.67 + marineNoise(twist * fine) * 0.33;
+  float density = dot(vec4(broad, billow, detail, fringe), vec4(0.49, 0.25, 0.15, 0.11));
+  float cover = 0.485 + 0.065 * smoothstep(0.12, 0.62, up) - (uCloudAmount - 0.45) * 0.24;
+  float bank = smoothstep(cover - 0.036, cover + 0.095, density);
+  float opacity = bank * smoothstep(0.004, 0.07, up) * (0.96 - night * 0.62);
+  if (opacity > 0.001) {
+    vec2 light = mix(uSun.xz, uMoon.xz, night) - d.xz * 0.65;
+    float relief = (broad - marineNoise(p + light * 0.29)) * 1.45
+                 + (billow - marineNoise(q + twist * light * 0.22)) * 0.75;
+    float lit = smoothstep(-0.36, 0.43, relief + 0.13 + detail * 0.36 - bank * 0.25);
+    vec3 shade = mix(vec3(0.47,0.61,0.76), vec3(0.32,0.25,0.46), warm);
+    vec3 bright = mix(uCloudColor, vec3(1.0,0.74,0.52), warm * 0.78);
+    vec3 cloud = mix(shade, bright, lit) * (0.92 + 0.15 * fringe);
+    cloud = mix(cloud, vec3(0.114,0.164,0.245) * (0.46 + lit * 0.6), night);
+    cloud += uSunColor * (1.0 - bank) * (0.13 + 0.32 * facing * facing) * daylight;
+    sky = mix(sky, cloud, opacity * (0.60 + 0.4 * smoothstep(0.015,0.23,up)));
+  }
+  float sun = 1.0 - smoothstep(0.007, 0.010, sunDistance);
+  sky += uSunColor * (0.82 * sun + 0.27 * exp(-sunDistance * 29.0)) * sunUp * (1.0 - opacity * 0.94) * elev;
+  return vec4(sky, opacity);
+}
 vec3 beachSky(vec3 direction) {
   vec3 d = normalize(direction);
   float up = max(d.y, 0.0);
   float night = smoothstep(0.55, 1.0, uStars);
-  vec3 col = mix(uSkyHorizon, uSkyTop, smoothstep(-0.025, 0.7, d.y));
-  if (night < 1.0) {
-    // The sun moves from +X at sunrise to -X at dusk. Ease into the afternoon cloud cover.
-    float morning = smoothstep(-0.08, 0.35, uSun.x);
-    vec3 day = daylightSky(d, mix(0.02, 0.15, morning)).rgb;
-    col = mix(day, col, night);
-  }
+  vec4 sky = marineSky(d, night);
+  vec3 col = sky.rgb;
 
   // Let the distant water meet the sky palette right at the horizon, including at sunset.
   if (d.y < 0.0) {
@@ -117,14 +179,17 @@ vec3 beachSky(vec3 direction) {
     col = mix(coast, col, horizonMelt(d.y));
   }
 
+  vec2 sp = d.xz / (up + 0.63) * 112.0;
+  float pixelSize = clamp(length(fwidth(sp)), 0.05, 1.0);
   if (uStars > 0.0 && d.y > 0.0) {
-    vec2 sp = d.xz / (d.y + 0.25) * 90.0;
     vec2 cell = floor(sp);
     float seed = beachSkyHash(cell);
     vec2 off = fract(sp) - 0.5 - (vec2(beachSkyHash(cell + 7.3), beachSkyHash(cell + 3.1)) - 0.5) * 0.6;
-    float star = step(0.988, seed) * (1.0 - smoothstep(0.0, 0.16, length(off)));
+    float radius = 0.075 + 0.095 * smoothstep(0.993, 1.0, seed);
+    float width = radius + pixelSize * 0.45 + uStarMotion * 0.09;
+    float star = step(0.974, seed) * (1.0 - smoothstep(0.0, width, length(off))) * radius / width;
     float twinkle = 0.88 + 0.12 * sin(uTime * 0.42 + seed * 60.0);
-    col += star * twinkle * uStars * smoothstep(0.0, 0.16, d.y) * (0.46 + 0.38 * beachSkyHash(cell + 1.7));
+    col += star * twinkle * uStars * smoothstep(0.015, 0.17, d.y) * (0.68 + 0.53 * beachSkyHash(cell + 1.7)) * (1.0 - sky.a * 1.7);
 
     // A restrained tilted Milky Way: visible in the sky and water, never a global light.
     float bandDistance = abs(dot(d, normalize(vec3(0.82, -0.48, 0.3))));
@@ -137,9 +202,13 @@ vec3 beachSky(vec3 direction) {
       * uStars * smoothstep(0.02, 0.18, up) * 0.42;
   }
   float moonDistance = length(d - uMoon);
-  float moonDisc = 1.0 - smoothstep(0.0075, 0.009, moonDistance);
-  float moonHalo = exp(-moonDistance * moonDistance / 0.0018) * 0.018;
-  col += vec3(0.85, 0.9, 1.0) * (moonDisc * 0.85 + moonHalo) * uStars * smoothstep(0.0, 0.12, d.y);
+  float moonDisc = 1.0 - smoothstep(0.011, 0.014, moonDistance);
+  float moonHalo = 0.12 * exp(-moonDistance * 9.0) + 0.19 * exp(-moonDistance * 43.0);
+  if (moonDisc > 0.0) {
+    vec2 surface = (d.xy - uMoon.xy) * 77.0;
+    moonDisc *= 0.98 - 0.19 * smoothstep(0.35, 0.74, marineNoise(surface * 3.0) * 0.72 + marineNoise(surface * 7.7) * 0.28);
+  }
+  col += vec3(0.90, 0.94, 1.0) * (moonDisc + moonHalo) * uStars * smoothstep(0.0, 0.12, d.y) * (1.0 - sky.a * 0.88);
   if (uLantern > 0.0) {
     float low = 1.0 - smoothstep(-0.05, 0.5, d.y);
     float haze = skyNoise3D(d * vec3(2.5, 4.0, 2.5) + vec3(0.0, uTime * 0.015, 0.0));

@@ -20,7 +20,7 @@ const BODY_SUPPORT_BONE = /^(Hips|Spine\d*|(?:Left|Right)(?:UpLeg|Leg|Foot|ToeBa
 
 export interface BeachAvatarState {
   x: number; z: number; yaw: number; moving: boolean; visible: boolean; y?: number;
-  lying?: { x: number; z: number; yaw: number; avatarY?: number; incline?: number; roll?: number } | null;
+  lying?: { x: number; z: number; yaw: number; avatarY?: number; incline?: number; roll?: number; faceUp?: boolean } | null;
   seated?: { x: number; z: number; yaw: number; avatarY: number } | null;
 }
 
@@ -536,7 +536,8 @@ export class BeachAvatar {
     if (lying) {
       // A relaxed pose on the back, with hands beside the body. Rotation of the
       // entire actor supplies the lying pose; hands keep their proven bind pose.
-      this.aim("Neck", "Head", 0, 0.9, 0.435);
+      // A flat blanket has no pillow to tilt the chin towards the chest.
+      this.aim("Neck", "Head", 0, 0.9, lying.faceUp ? 0.02 : 0.435);
       for (const side of ["Left", "Right"]) {
         const sign = side === "Left" ? 1 : -1;
         this.aim(`${side}Arm`, `${side}ForeArm`, sign * 0.32, -0.95, 0.06, 0.5);

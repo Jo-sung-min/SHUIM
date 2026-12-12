@@ -80,7 +80,7 @@ function fixture() {
     ring: new THREE.Mesh(), ringMat: new THREE.MeshBasicMaterial(),
     canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) }, look: { active: false },
     handlers: { onSelect() {}, onStargazingChange: (state) => states.push(state) },
-    deckHeight: () => 0, eyeHeight: 1.55,
+    eyeHeight: 1.55,
   });
   engine.selfNode = engine.createSelfAvatar();
   return { engine, camera, states };
@@ -98,10 +98,48 @@ test("the client circle matches the server's authoritative center, radius and ei
   assert.ok(STARGAZING.nearRadius <= number("REST_REACH"));
 });
 
-test("all eight flat avatars keep their feet on the assigned mat and heads facing inward", () => {
+test("one beach blanket supports all eight inward poses while keeping the server anchors", async () => {
+  const { engine, camera } = fixture(), texture = new THREE.Texture();
+  const zone = buildStargazingZone(engine.scene, texture);
+  const [blanket] = zone.children;
+  assert.equal(zone.children.length, 1, "one cloth draw replaces the mats, seams and pillows");
+  assert.ok(blanket.isMesh && !Array.isArray(blanket.material));
+  assert.equal(blanket.children.length, 0);
+  assert.equal(blanket.material.map, texture);
+  const { x, z, blanketY, blanketRadius, blanketFeetRadius } = STARGAZING;
+  close(engine.deckHeight(x, z), blanketY);
+  close(engine.deckHeight(x + blanketRadius + 0.1, z), 0);
+  const { pixelAvatarDepthGeometry } = await load("../lib/beach/pixel-avatar-depth.ts", { THREE, ...atlas }, ["pixelAvatarDepthGeometry"]);
+  // A single opaque pixel has the same front bevel and back depth as a whole sprite.
+  const pixel = pixelAvatarDepthGeometry({ width: 1, height: 1, data: [255, 255, 255, 255] }, 1.8);
+  pixel.computeBoundingBox();
+  for (let i = 0; i < STARGAZING.capacity; i++) {
+    const slot = rest(i);
+    engine.applyRest(slot); engine.updateSelf(0.016); engine.scene.updateMatrixWorld(true);
+    close(engine.getSelf().x, slot.x); close(engine.getSelf().z, slot.z);
+    const pose = engine.selfNode.sprite.matrixWorld;
+    for (const distance of [0, 0.9, 1.8]) {
+      const back = new THREE.Vector3(0, distance, pixel.boundingBox.min.z).applyMatrix4(pose);
+      close(Math.hypot(back.x - x, back.z - z), blanketFeetRadius - distance);
+      const ray = new THREE.Raycaster(new THREE.Vector3(back.x, 1, back.z), new THREE.Vector3(0, -1, 0));
+      const hit = ray.intersectObject(blanket)[0];
+      assert.ok(hit, `slot ${i} rests on the blanket`);
+      close(hit.point.y, blanketY); close(hit.face.normal.y, 1);
+      close(engine.deckHeight(back.x, back.z), hit.point.y);
+      assert.ok(Math.abs(back.y - hit.point.y) < 0.005, "the avatar's back touches the flat cloth");
+    }
+    const eyes = new THREE.Vector3(0, 1.42, 0).applyMatrix4(pose);
+    engine.setView("first"); engine.updateSelf(0.016);
+    close(camera.position.x, eyes.x); close(camera.position.z, eyes.z);
+  }
+});
+
+test("all eight flat avatars keep their feet on the assigned Uyuni mat and heads facing inward", () => {
+  const { engine } = fixture();
+  engine.mapId = "uyuni";
   for (let i = 0; i < 8; i++) {
     const slot = stargazingSlot(i), object = new THREE.Object3D();
-    applyLyingTransform(object, slot);
+    applyLyingTransform(object, engine.restPose(slot));
     object.updateMatrixWorld();
     const feet = new THREE.Vector3(0, 0, 0).applyMatrix4(object.matrixWorld);
     const head = new THREE.Vector3(0, 1.8, 0).applyMatrix4(object.matrixWorld);
@@ -114,7 +152,7 @@ test("all eight flat avatars keep their feet on the assigned mat and heads facin
   assert.equal(stargazingSlot(8), null);
 });
 
-test("the visible circle contains eight radial mats and its approach stays outside their feet", () => {
+test("Uyuni retains eight radial mats and the approach stays outside their feet", () => {
   const scene = new THREE.Scene();
   const zone = buildStargazingZone(scene);
   zone.updateMatrixWorld(true);
@@ -158,7 +196,7 @@ test("confirmed lying blocks movement, preserves dragged sky view across ticks, 
   close(engine.self.x, rest(0).x); close(engine.self.z, rest(0).z);
   assert.equal(engine.self.moving, false);
   close(engine.getSelf().yaw, rest(0).yaw, "head dragging never rotates the body's server pose");
-  const head = stargazingBodyPoint(rest(0), 1.42);
+  const head = stargazingBodyPoint(rest(0), 1.42 - (STARGAZING.blanketFeetRadius - STARGAZING.feetRadius));
   close(camera.position.x, head.x); close(camera.position.z, head.z);
   assert.ok(camera.getWorldDirection(new THREE.Vector3()).y > 0.7);
   assert.equal(camera.layers.mask, 2, "only the dedicated sky layer renders; cliffs and buildings are excluded");
@@ -190,6 +228,8 @@ test("remote lying poses stay fixed as the camera moves, occupancy deduplicates 
   engine.setPlayers(players); engine.applyRest(rest(0)); engine.updatePlayers(1);
   assert.equal(states.at(-1).occupied, 4);
   const node = engine.players.get("p0");
+  close(node.cur.x, players[0].x); close(node.cur.z, players[0].z);
+  close(Math.hypot(node.sprite.position.x - STARGAZING.x, node.sprite.position.z - STARGAZING.z), STARGAZING.blanketFeetRadius);
   const before = node.sprite.quaternion.clone();
   camera.position.set(15, 10, 20); engine.updatePlayers(1);
   assert.ok(before.equals(node.sprite.quaternion), "lying sprites never spin toward the camera");

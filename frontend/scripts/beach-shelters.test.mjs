@@ -5,6 +5,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { assets } from "./assets-fixture.mjs";
+import { readAssetBytes } from "./asset-bytes-fixture.mjs";
 import { hotSpring } from "./beach-world-fixture.mjs";
 
 async function loadModule(file, dependencies, exports) {
@@ -20,6 +24,9 @@ async function loadModule(file, dependencies, exports) {
 const textiles = await loadModule("../lib/beach/shelter-textiles.ts", { THREE }, ["createShelterDuvetGeometry", "createShelterPillowGeometry", "createShelterTextileMaterial"]);
 const shelters = await loadModule("../lib/beach/shelters.ts", { THREE, RoundedBoxGeometry, ...textiles }, ["SHELTERS", "SHELTER_SEATS", "SHELTER_COLLIDERS", "buildShelters", "BED_CAPACITY", "bedSlot", "claimedBedSlot"]);
 const { SHELTERS, SHELTER_SEATS, SHELTER_COLLIDERS } = shelters;
+const { disposeModel } = await loadModule("../lib/beach/campfire-model.ts", { THREE }, ["disposeModel"]);
+const furnitureWith = (Loader) => loadModule("../lib/beach/shelter-furniture.ts",
+  { THREE, ...shelters, ...assets, GLTFLoader: Loader, MeshoptDecoder, disposeModel }, ["loadShelterFurniture"]);
 const { findClearApproach, findWalkingPath, resolveWalls } = await loadModule("../lib/beach/navigation.ts", {}, ["findClearApproach", "findWalkingPath", "resolveWalls"]);
 const { buildNightLights } = await loadModule("../lib/beach/night-lights.ts", { THREE }, ["buildNightLights"]);
 const benches = await loadModule("../lib/beach/fire-benches.ts", { THREE, RoundedBoxGeometry }, ["FIRE_BENCH_SEATS", "FIRE_BENCH_REACH", "claimedFireBenchSlot", "buildFireBenches"]);
@@ -35,7 +42,7 @@ assert.ok(Object.values(bounds).every(Number.isFinite), "BeachRoom publishes fin
 
 const scene = new THREE.Scene();
 const obstacles = [];
-new Cove(scene, obstacles);
+const { shelterMeshes } = new Cove(scene, obstacles);
 obstacles.push(...PLACEMENT.filter((p) => p.r).map(({ x, z, r }) => ({ x, z, r })), { ...CAMPFIRE, r: 1.35 });
 
 function createWalker(x, z, yaw = Math.PI) {
@@ -102,6 +109,126 @@ test("each ocean-facing shelter and its seats stay inside the server's walkable 
       assert.equal(seat.yaw, Math.sign(seat.x - shelter.x) * Math.PI / 2, "the two sofas face one another across the lounge");
       assert.ok(Math.abs(seat.x - shelter.x) < shelter.width / 2 - 0.4);
       assert.ok(Math.abs(seat.z - shelter.z) < shelter.depth / 2 - 0.4);
+    }
+  }
+});
+
+test("furniture swaps leave missing models, rugs and bedside lanterns in their shared batches", () => {
+  const panorama = new THREE.Texture();
+  const { replaceShelterFurniture, shelterMeshes: room } = new Cove(new THREE.Scene(), [], panorama);
+  const prints = room.getObjectByName("shelters-seascapes");
+  assert.equal(prints.count, SHELTERS.length * 2);
+  assert.equal(prints.material.uniforms.uPhoto.value, panorama);
+  room.updateMatrixWorld(true);
+  const batches = room.children.filter(node => node.name.startsWith("shelters-"));
+  const meshes = ["timber", "weave", "cushions", "duvets", "pillows", "rattan-glow"].map(name => room.getObjectByName("shelters-" + name));
+  const height = (x, z) => new THREE.Raycaster(new THREE.Vector3(x, 1.8, z), new THREE.Vector3(0, -1, 0))
+    .intersectObjects(meshes, false)[0]?.point.y ?? 0;
+  const check = (table, bed, sofa) => {
+    for (const { x, z } of SHELTERS) {
+      assert.equal(height(x, z - 3.95) > 0.6, table);
+      assert.ok(height(x, z - 3.95) > 0.22, "the rug remains beneath the table");
+      for (const offset of [-1.9, 0, 1.9]) assert.equal(height(x + offset, z + 2) > 0.8, bed);
+      for (const side of [-1, 1]) {
+        assert.equal(height(x + side * 4.08, z - 4.35) > 0.6, sofa);
+        assert.ok(height(x + side * 3.6, z + 2.9) > 1, "bedside lamp stays on its own table");
+      }
+    }
+  };
+  check(true, true, true);
+  replaceShelterFurniture("table");
+  check(false, true, true);
+  replaceShelterFurniture("bed");
+  replaceShelterFurniture("bed");
+  check(false, false, true);
+  replaceShelterFurniture("sofa");
+  check(false, false, false);
+  assert.equal(room.getObjectByName("shelters-duvets").count, 0);
+  assert.equal(room.getObjectByName("shelters-pillows").visible, false);
+  assert.deepEqual(room.children.filter(node => node.name.startsWith("shelters-")), batches);
+});
+
+test("the three packed cabin models match every seat, lying pose and coffee table", async () => {
+  const requests = [];
+  class VerifiedLoader extends GLTFLoader {
+    constructor() {
+      super();
+      this.register(() => ({ name: "test-images", async loadTexture() { return new THREE.Texture(); } }));
+    }
+    loadAsync(url) {
+      assert.equal(new URL(url).origin, "https://cdn.sorow.co.kr");
+      const request = readAssetBytes(new URL(url).pathname).then(bytes => this.parseAsync(
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), ""));
+      requests.push(request);
+      return request;
+    }
+  }
+  const { loadShelterFurniture } = await furnitureWith(VerifiedLoader);
+  const { replaceShelterFurniture, shelterMeshes: room } = new Cove(new THREE.Scene(), []);
+  await loadShelterFurniture(room, replaceShelterFurniture, () => false);
+  await Promise.all(requests);
+  room.updateMatrixWorld(true);
+  const batch = kind => room.getObjectByName("shelters-tide-" + kind);
+  for (const [kind, count] of Object.entries({ bed: shelters.BED_CAPACITY, sofa: 2, table: 1 })) {
+    assert.ok(batch(kind)?.isInstancedMesh);
+    assert.equal(batch(kind).count, SHELTERS.length * count);
+  }
+  assert.equal(room.getObjectByName("shelters-contact-shadows").count, (shelters.BED_CAPACITY + 3) * SHELTERS.length);
+  assert.equal(room.getObjectByName("shelters-duvets").count, 0);
+  const check = (kind, x, z, target, tolerance) => {
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, 2, z), new THREE.Vector3(0, -1, 0));
+    const y = ray.intersectObject(batch(kind))[0]?.point.y;
+    assert.ok(Math.abs(y - target) < tolerance, `${kind} at (${x}, ${z}) height ${y}, expected ${target} ± ${tolerance}`);
+  };
+  for (const seat of SHELTER_SEATS) check("sofa", seat.x, seat.z, 0.70, 0.035);
+  for (const { id, x, z } of SHELTERS) {
+    check("table", x + 0.85, z - 3.95, 0.72, 0.03);
+    for (let i = 0; i < shelters.BED_CAPACITY; i++) {
+      const slot = shelters.bedSlot("hut-" + id, i);
+      const chest = slot.avatarY + 0.7 * Math.sin(slot.incline);
+      check("bed", slot.x, slot.z + 0.7 * Math.cos(slot.incline), chest + 0.05, 0.05);
+    }
+  }
+});
+
+test("missing or late furniture leaves its fallback alone and releases late resources", async () => {
+  const room = new THREE.Scene(), replaced = [];
+  let gone = false, cleaned = 0;
+  class PartialLoader extends GLTFLoader {
+    async loadAsync(url) {
+      if (url.includes("tide-table")) throw new Error("offline");
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map: new THREE.Texture() }));
+      if (url.includes("tide-bed")) {
+        for (const resource of [mesh.geometry, mesh.material, mesh.material.map]) resource.addEventListener("dispose", () => cleaned++);
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      return { scene: new THREE.Group().add(mesh) };
+    }
+  }
+  const { loadShelterFurniture } = await furnitureWith(PartialLoader);
+  await loadShelterFurniture(room, kind => { replaced.push(kind); gone = true; }, () => gone);
+  assert.deepEqual(replaced, ["sofa"]);
+  assert.deepEqual(room.children.map(node => node.name).sort(), ["shelters-contact-shadows", "shelters-tide-sofa"]);
+  assert.equal(room.getObjectByName("shelters-contact-shadows").count, 2 * SHELTERS.length);
+  assert.equal(cleaned, 3);
+});
+
+test("walkers follow the actual cabin landing, rug, step and threshold above the sand", () => {
+  scene.updateMatrixWorld(true);
+  const surfaces = ["deck", "timber", "weave"].map(name => shelterMeshes.getObjectByName("shelters-" + name));
+  for (const shelter of SHELTERS) {
+    const front = shelter.z - shelter.depth / 2;
+    const { engine } = createWalker(shelter.x, front - 1.5);
+    for (const [offset, distance, height] of [
+      [0, 1.5, 0], [0, 1.35, 0.08], [0, 0.9, 0.102], [0, 0.3, 0.102],
+      [0, 0.14, 0.09], [0, 0.05, 0.15], [0, -0.12, shelter.floorY],
+      [-2.35, 0.9, 0], [2.35, 0.45, 0.09],
+    ]) {
+      const x = shelter.x + offset, z = front - distance;
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, 0.3, z), new THREE.Vector3(0, -1, 0));
+      const top = ray.intersectObjects(surfaces, false)[0]?.point.y ?? 0;
+      assert.ok(Math.abs(top - height) < 0.001, `${shelter.id} at (${x}, ${z}) surface ${top}, expected ${height}`);
+      assert.equal(engine.deckHeight(x, z), height);
     }
   }
 });
@@ -174,7 +301,8 @@ test("walls and bed frame stop walking at maximum sprint step without sealing th
 
 test("the glass front admits the sea view while it still stops walking through it", () => {
   scene.updateMatrixWorld(true);
-  const roomMeshes = scene.children.filter(node => node.name.startsWith("shelters-") && !node.material.transparent);
+  const roomMeshes = shelterMeshes.children.filter(node => node.name.startsWith("shelters-") && !node.material.transparent);
+  assert.ok(roomMeshes.some(node => node.name === "shelters-walls"), "the sightline includes the solid walls");
   for (const shelter of SHELTERS) {
     const front = shelter.z - shelter.depth / 2;
     for (const offset of [-2.8, 0, 2.8]) {
@@ -191,7 +319,7 @@ test("the glass front admits the sea view while it still stops walking through i
 
 test("each house has a tall glass gable and a solid hearth without losing a walking route", () => {
   scene.updateMatrixWorld(true);
-  const named = (name) => scene.children.find(node => node.name === name);
+  const named = (name) => shelterMeshes.getObjectByName(name);
   assert.equal(named("shelter-glass-gable").count, SHELTERS.length);
   assert.equal(named("shelter-glass-gable").material.transparent, true);
   assert.equal(named("shelters-stove-flames").count, SHELTERS.length);
@@ -209,7 +337,7 @@ test("each house has a tall glass gable and a solid hearth without losing a walk
 
 test("all rear walls remain closed while the outside aisle leads to the cave entrance", () => {
   scene.updateMatrixWorld(true);
-  const roomMeshes = scene.children.filter(node => node.name.startsWith("shelters-"));
+  const roomMeshes = shelterMeshes.children.filter(node => node.name.startsWith("shelters-"));
   for (const house of SHELTERS) {
     const view = new THREE.Raycaster(new THREE.Vector3(house.x + 3.9, 1.6, house.z + house.depth / 2 - 0.6), new THREE.Vector3(0, 0, 1), 0.05, 1.2);
     const hits = view.intersectObjects(roomMeshes, false);

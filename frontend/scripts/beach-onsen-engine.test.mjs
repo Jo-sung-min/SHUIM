@@ -145,7 +145,7 @@ test("floating uses the assigned pool location and buoyancy for body, sky eyes, 
       assert.ok(Math.abs(screen.x) < 0.95 && Math.abs(screen.y) < 0.95, "the whole floating body fits a narrow phone view");
     }
     engine.setView("first"); engine.updateSelf(1);
-    const pose = engine.floatingPose(engine.skyRest);
+    const pose = engine.restPose(engine.skyRest);
     close(camera.position.x, pose.x - Math.sin(pose.yaw)); close(camera.position.z, pose.z - Math.cos(pose.yaw));
     close(camera.position.y, onsenFloatingY(engine.time, slot.slot) + 0.92);
     assert.equal(camera.layers.mask, 1, "a floating visitor still sees the bath");

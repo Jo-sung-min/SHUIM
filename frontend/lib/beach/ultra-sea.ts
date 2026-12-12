@@ -22,6 +22,28 @@ float coastBed(float z) {
   if (d <= 2.0) return -0.14 * d;
   return -(0.28 + 2.8 * (1.0 - exp(-(d - 2.0) / 45.0)));
 }
+// Advance toward +Z. As the bed rises, flatten the phase gradient so the
+// broken wave runs up the sand as one sheet instead of leaving dry gaps.
+vec4 shoreSwell(float x, float z, float t) {
+  float shoal = clamp((-z - 4.0) / 3.0, 0.0, 1.0);
+  float travel = min(z + 7.0, 0.0) - 1.5 * shoal * shoal;
+  float bend = 0.34 * x + 0.33 * t;
+  float drift = 0.77 * x - 0.46 * t;
+  float phase = 0.67 * travel - 0.91 * t + 0.11 * x + 0.44 * sin(bend) + 0.15 * sin(drift);
+  float a = cos(phase);
+  float b = sin(phase);
+  float sets = 0.5 + 0.5 * sin(0.23 * t - 0.16 * x);
+  float swell = (0.135 + 0.022 * sets + 0.056 * shoal) * smoothstep(-44.0, -14.0, z);
+  // The second harmonic gives each crest a steep face and a longer trailing slope.
+  float height = swell * (a + 0.12 * (a * a - b * b - 2.0 * a * b));
+  float slope = swell * (-b - 0.24 * (2.0 * a * b + a * a - b * b));
+  float dx = slope * (0.11 + 0.1496 * cos(bend) + 0.1155 * cos(drift));
+  float dz = slope * 0.67 * shoal;
+  return vec4(height, dx, dz, a + 0.12 * b);
+}
+float coastChop(float z) {
+  return mix(1.0, 0.29, smoothstep(-8.0, -4.0, z));
+}
 // x = height; yz = spatial derivatives, shared by the surface and wet sand.
 vec3 coastWave(vec2 p) {
   vec4 phase = vec4(dot(p, vec2(0.10, 0.995)) * 0.36,
@@ -38,11 +60,12 @@ vec3 coastWave(vec2 p) {
 const WATER_VERTEX = /* glsl */ `
 ${COAST_GLSL}
 varying vec3 vWorld;
+varying vec3 vSurf;
 void main() {
   vec3 w = position;
-  float depth = max(uSeaY - coastBed(w.z), 0.0);
-  // Keep a small run-up at zero depth: fading to zero here would pin the waterline.
-  float wave = coastWave(w.xz).x * mix(0.5, 1.0, smoothstep(0.0, 0.30, depth));
+  vec4 swell = shoreSwell(w.x, w.z, uTime);
+  vSurf = swell.yzw;
+  float wave = swell.x + coastWave(w.xz).x * coastChop(w.z);
   // Meet the existing far plane at its original height, without a ring at the edge.
   w.y = mix(uSeaY + wave, 0.012, smoothstep(100.0, 260.0, length(w.xz)));
   vWorld = w;
@@ -54,6 +77,7 @@ const WATER_FRAGMENT = /* glsl */ `
 ${COAST_GLSL}
 ${HORIZON_MELT}
 uniform sampler2D uPhoto;
+uniform sampler2D uGrain;
 uniform vec3 uPhotoTint;
 uniform vec3 uSkyHorizon;
 uniform vec3 uSkyTop;
@@ -64,6 +88,7 @@ uniform vec3 uLightColor;
 uniform float uLantern;
 uniform float uDeepNight;
 varying vec3 vWorld;
+varying vec3 vSurf;
 void main() {
   vec2 p = vWorld.xz;
   if (length(p) > 260.0 || (abs(p.x) > 25.0 && p.y > -16.0)) discard;
@@ -75,33 +100,63 @@ void main() {
   vec3 V = normalize(toCam);
   vec3 wave = coastWave(p);
   float ripple = mix(1.0, 0.18, smoothstep(12.0, 100.0, dist));
-  vec3 n = normalize(vec3(-wave.y * ripple, 1.0, -wave.z * ripple));
+  // Mipped, drifting scales break up the parallel wave fronts. Sampling in
+  // metres keeps the foam attached to the water as the camera turns.
+  vec2 drift = p - vec2(-0.045, 0.34) * uTime;
+  vec2 roll = texture2D(uGrain, drift * vec2(0.022, 0.043)).rg - 0.5;
+  vec2 churn = texture2D(uGrain, (drift + 0.29 * roll + vec2(0.08, 0.16) * uTime) * vec2(0.093, 0.16)).rg - 0.5;
+  vec2 capillary = texture2D(uGrain, (drift + 0.17 * churn) * vec2(0.2, 0.49)).rg - 0.5;
+  vec2 slope = ((wave.yz + roll * 0.085 + churn * 0.092 + capillary * 0.065) * coastChop(p.y) + vSurf.xy) * ripple;
+  vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
   float grazing = pow(1.0 - max(dot(n, V), 0.0), 4.0);
   // The actual sand and submerged feet show through the surface, without a second
   // scene draw. Deeper water gradually absorbs more light.
-  vec3 col = mix(vec3(0.25, 0.55, 0.56), vec3(0.10, 0.27, 0.32), smoothstep(0.10, 3.0, depth)) * uPhotoTint;
-  float alpha = (1.0 - exp(-depth * 0.58)) * 0.86;
+  vec3 lagoon = mix(vec3(0.29, 0.79, 0.74), vec3(0.045, 0.49, 0.55), smoothstep(0.03, 0.95, depth));
+  vec3 col = mix(lagoon, vec3(0.065, 0.24, 0.34), smoothstep(0.7, 3.0, depth)) * uPhotoTint;
+  col = mix(col, mix(vec3(0.04, 0.13, 0.18), vec3(0.012, 0.045, 0.09), smoothstep(0.0, 1.6, depth)), uDeepNight);
+  float alpha = (1.0 - exp(-depth * 1.24)) * 0.89;
   alpha = mix(alpha, 0.94, grazing * smoothstep(0.0, 0.35, depth));
   // A sky-colour reflection at grazing angles gives the surface a glassy skin
   // while retaining the visible sand/feet below. No extra reflection render.
   vec3 reflected = reflect(-V, n);
   vec3 skyReflection = mix(uSkyHorizon, uSkyTop, smoothstep(0.02, 0.75, max(reflected.y, 0.0)));
+  if (uDeepNight > 0.0) {
+    // Reflect the low moon in the ripple normals, keeping the crests outside
+    // its path dark enough to see the foam and the lanterns overhead.
+    vec3 delta = reflected - uLightDir;
+    float moon = exp(-dot(delta, delta) * 76.0);
+    skyReflection += vec3(0.49, 0.69, 0.93) * moon * uDeepNight;
+  }
   float waterFresnel = 0.02 + 0.98 * grazing;
-  col = mix(col, skyReflection, waterFresnel * 0.46);
+  col = mix(col, skyReflection, waterFresnel * 0.56);
+  // A translucent green face and shaded trough make the approaching ridge legible.
+  float crest = smoothstep(-0.04, 0.13, -vSurf.y + 0.05 * churn.x);
+  col += (vec3(0.08, 0.18, 0.145) * crest + vec3(0.03, 0.06, 0.07) * roll.x)
+    * max(uPhotoTint, vec3(0.09, 0.15, 0.24)) * smoothstep(0.0, 0.25, depth);
   vec3 H = normalize(uLightDir + V);
   float slopeFootprint = max(dot(dFdx(n), dFdx(n)), dot(dFdy(n), dFdy(n)));
   float glintPower = 100.0 / (1.0 + 180.0 * slopeFootprint);
   float nh = max(dot(n, H), 0.0);
   col += uLightColor * (pow(nh, glintPower) * (glintPower / 100.0) * 0.18 + pow(nh, 18.0) * 0.025)
     * smoothstep(0.0, 0.15, uLightDir.y);
-  // An irregular thin lace follows the moving waterline, without a foam texture.
-  vec2 lacePhase = vec2(p.x * 8.5 + p.y * 3.2 + uTime * 0.47, p.x * 15.1 - p.y * 5.4 - uTime * 0.63);
-  vec2 laceDetail = vec2(1.0) - smoothstep(vec2(0.7), vec2(2.8), fwidth(lacePhase));
-  float lace = 0.55 + dot(sin(lacePhase) * laceDetail, vec2(0.25, 0.20));
-  float shoreAA = min(0.05, fwidth(depth));
-  float foam = (1.0 - smoothstep(0.0, 0.08 + shoreAA, depth)) * smoothstep(0.25, 0.78, lace) * 0.42;
-  col = mix(col, vec3(0.80, 0.85, 0.82) * uPhotoTint, foam);
-  alpha = max(alpha, foam * 0.65);
+  // Breaking lips travel with the swell. The wash follows the actual water/bed
+  // intersection, including the thinner tongues left as the water draws back.
+  float shoreAA = min(0.045, fwidth(depth));
+  if (p.y > -18.0) {
+    float fold = sin(1.64 * p.x + 0.86 * p.y - 0.56 * uTime);
+    float patchiness = clamp(0.5 + 0.19 * fold + roll.y + 0.43 * churn.x, 0.0, 1.0);
+    float lace = smoothstep(-0.22, 0.17, churn.y + capillary.x * 0.74 + 0.47 * roll.x);
+    float surfZone = smoothstep(-18.0, -9.0, p.y) * (1.0 - smoothstep(-6.5, -4.0, p.y));
+    float lip = smoothstep(0.78, 0.99, vSurf.z + 0.13 * roll.x + 0.15 * churn.y) * surfZone;
+    float breaker = lip * smoothstep(0.19, 0.78, patchiness + 0.3 * lace);
+    float width = 0.022 + 0.092 * patchiness + 0.046 * lace;
+    float wash = 1.0 - smoothstep(0.008, width + shoreAA, depth);
+    float rim = 1.0 - smoothstep(0.002, 0.02 + shoreAA, depth);
+    float foam = max(rim * 0.75, max(wash * (0.25 + 0.68 * lace), breaker * (0.27 + 0.62 * lace)));
+    vec3 pearl = max(vec3(0.99, 1.0, 0.98) * uPhotoTint, vec3(0.30, 0.40, 0.56));
+    col = mix(col, pearl, min(1.0, foam * 1.48));
+    alpha = max(alpha, foam);
+  }
   vec3 viewDir = -V;
   vec3 level = normalize(vec3(viewDir.x, 0.0, viewDir.z));
   float sunDistance = length(level - uSun);
@@ -117,6 +172,23 @@ void main() {
 }
 `;
 
+/** 8 KiB of deterministic noise plus mip levels. No image download or frame updates. */
+function waveGrain() {
+  const data = new Uint8Array(64 * 64 * 2);
+  let seed = 713;
+  for (let i = 0; i < data.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    data[i] = seed >>> 24;
+  }
+  const texture = new THREE.DataTexture(data, 64, 64, THREE.RGFormat);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 /** More cells at the shore; distant cells have no noticeable displacement. */
 function surfaceGeometry(mobile: boolean) {
   const positive = [0];
@@ -127,7 +199,8 @@ function surfaceGeometry(mobile: boolean) {
   const xs = [...positive.slice(1).reverse().map(x => -x), ...positive];
   const zs = [-264, -240, -210, -180, -150, -125, -105, -90, -78, -68, -60];
   for (let z = -60; z < 2;) {
-    z = Math.min(2, z + (z < -18 ? 2 : mobile ? 0.6 : 0.4));
+    const step = z < -18 ? 2 : z < -10 ? (mobile ? 0.6 : 0.4) : (mobile ? 0.30 : 0.25);
+    z = Math.min(2, z + step);
     zs.push(z);
   }
   const positions = new Float32Array(xs.length * zs.length * 3);
@@ -161,7 +234,7 @@ export class BeachUltraSea {
   }) {
     const uniforms: Record<string, THREE.IUniform> = {
       uTime: { value: 0 }, uSeaY: { value: SEA_Y },
-      uPhoto: { value: opts.photo }, uPhotoTint: opts.photoTint,
+      uPhoto: { value: opts.photo }, uPhotoTint: opts.photoTint, uGrain: { value: waveGrain() },
       uLightDir: { value: new THREE.Vector3(0, 1, 0) }, uLightColor: { value: new THREE.Vector3(1, 1, 1) },
       uSkyHorizon: opts.skyUniforms.uSkyHorizon ?? { value: new THREE.Vector3(0.6, 0.75, 0.8) },
       uSkyTop: opts.skyUniforms.uSkyTop ?? { value: new THREE.Vector3(0.25, 0.48, 0.72) },
@@ -206,6 +279,7 @@ export class BeachUltraSea {
     if (this.disposed) return;
     this.disposed = true;
     this.surface.mesh.removeFromParent();
+    this.surface.uniforms.uGrain.value.dispose();
     this.surface.mesh.geometry.dispose();
     this.surface.material.dispose();
   }
@@ -216,14 +290,23 @@ ${COAST_GLSL}
 uniform vec3 uSunDirT;
 `;
 
-/** Wet sand follows the same low waves, without shoreline map baking. */
+/** Sample a trailing crest as well as the current one to leave a drying fringe. */
 export const SAND_SHORE_ALBEDO = /* glsl */ `
   {
     float coastHeight = vCoastWorld.y - uSeaY;
-    float coastWet = 1.0 - smoothstep(-0.03, 0.14, coastHeight);
-    float coastWash = 1.0 - smoothstep(0.0, 0.06, coastHeight - coastWave(vCoastWorld.xz).x);
-    float coastFilm = max(coastWet * 0.72, coastWash);
-    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.68, 0.76, 0.75), coastFilm);
+    if (coastHeight < 0.22) {
+      float coastFilm = 1.0;
+      if (coastHeight > -0.22) {
+        vec2 p = vCoastWorld.xz;
+        float wet = 1.0 - smoothstep(0.03, 0.21, coastHeight);
+        float line = shoreSwell(p.x, p.y, uTime).x + coastWave(p).x * coastChop(p.y);
+        float trail = shoreSwell(p.x, p.y, uTime - 1.35).x;
+        float wash = 1.0 - smoothstep(-0.01, 0.035, coastHeight - line);
+        float gloss = 1.0 - smoothstep(-0.04, 0.04, coastHeight - trail);
+        coastFilm = max(wet * 0.69, max(wash, gloss * 0.91));
+      }
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.39, 0.52, 0.56), coastFilm);
+    }
   }
 `;
 

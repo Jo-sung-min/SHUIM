@@ -152,11 +152,35 @@ test("bathing eye height sees the sea through a 140-degree opening without fence
     assert.equal(blockers.filter((hit) => !hit.object.name.includes("lantern")).length, 0, `the sea horizon is visible at ${degrees} degrees from inside the water`);
     if (blockers.length) lanternRays++;
   }
-  assert.ok(lanternRays <= 20, `the low lantern row only punctuates the horizon: ${lanternRays} rays`);
+  assert.equal(lanternRays, 0, "the deck lighting stays below the entire sea-facing sightline");
   const cliff = onsen.group.getObjectByName("onsen-cliff-core");
   const bounds = new THREE.Box3().setFromObject(cliff);
   assert.ok(Math.abs(bounds.min.y) < 1e-5, "the raised bath has a solid foundation down to ground level");
   assert.ok(spa.floorY - bounds.max.y >= 0.03, "the support cap cannot fight with the visible submerged floor");
+  onsen.dispose();
+});
+
+test("irregular bath boulders rise beside the cascades and wrap down below the waterline", () => {
+  const onsen = buildHotSpring(new THREE.Scene());
+  for (const [name, lift] of [["onsen-natural-rim-stones", 0], ["onsen-upper-rim-stones", 4]]) {
+    const stones = onsen.group.getObjectByName(name), matrix = new THREE.Matrix4();
+    const boulder = new THREE.Box3().setFromBufferAttribute(stones.geometry.getAttribute("position"));
+    let tall = 0, immersed = 0;
+    for (let i = 0; i < stones.count; i++) {
+      stones.getMatrixAt(i, matrix);
+      const rock = boulder.clone().applyMatrix4(matrix);
+      if (rock.max.y > spa.deckY + lift + 0.35) tall++;
+      if (rock.min.y < spa.waterY + lift && rock.max.y > spa.deckY + lift) immersed++;
+    }
+    assert.ok(tall > 5 && immersed > 20, `${name} needs both high shoulders and submerged stones`);
+  }
+  const garden = onsen.group.getObjectByName("onsen-maples-and-ferns");
+  assert.ok(garden.material.vertexColors);
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 1.55, 4);
+  onsen.update(2, camera);
+  assert.equal(garden.parent.visible, false);
+  assert.equal(onsen.group.getObjectByName("onsen-paper-light-haloes").visible, false);
   onsen.dispose();
 });
 

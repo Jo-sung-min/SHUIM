@@ -12,6 +12,7 @@ import { assetLoader, assetUrl } from "../assets";
 import { CHAR_ANIM, CHAR_ATLAS, CHAR_VIEW, PROP, PROPS_ATLAS, type PropName } from "./atlas";
 import { type Daylight, baikalDaylightAt, bambooDaylightAt, bambooSunsetAmount, beachDaylightAt, cloudSpaDaylightAt, daylightAt, gardenDaylightAt, uyuniDaylightAt } from "./daylight";
 import { CAMPFIRE, Cove } from "./cove";
+import { loadShelterFurniture } from "./shelter-furniture";
 import { SHELTERS, SHELTER_SEATS, SHELTER_COLLIDERS, BED_CAPACITY, bedSlot, claimedBedSlot, type BedState } from "./shelters";
 import { HOT_SPRING, HOT_SPRING_COLLIDERS, hotSpringBathDistance, hotSpringBathIndex, hotSpringFloorHeight, hotSpringCeilingHeight, hotSpringInWater } from "./hot-spring";
 import { ONSEN_SEATS, ONSEN_FLOATS, ONSEN_FLOATS_PER_BATH, ONSEN_FLOAT_RADIUS, ONSEN_REST_REACH, ONSEN_SEATS_PER_BATH, claimedOnsenSeat, claimedOnsenFloat, onsenLedgeHeight, onsenFloatingY } from "./onsen-rest";
@@ -551,6 +552,7 @@ export class BeachEngine {
   private renderSize = { width: 0, height: 0, pixelRatio: 0 };
   private mobile: boolean;
   private lastPropShadowTrim = -Infinity;
+  private pendingFurniture?: () => void;
 
   private handlers: EngineHandlers;
   private canvas: HTMLCanvasElement;
@@ -657,7 +659,10 @@ export class BeachEngine {
       this.obstacles.push(...GARDEN_OBSTACLES.map((o) => ({ ...o })));
     } else {
       this.buildGround();
-      this.cove = new Cove(this.scene, this.obstacles);
+      const blanket = this.loadEnvironmentTexture("/beach/real/moon-tide-woven-v1.webp");
+      blanket.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+      buildStargazingZone(this.scene, blanket);
+      this.cove = new Cove(this.scene, this.obstacles, this.photo, STARGAZING, this.mobile);
     }
     this.avatarModels = new BeachAvatarModels();
     this.femaleAvatarModels = new BeachAvatarModels("female");
@@ -673,6 +678,12 @@ export class BeachEngine {
       this.updateSelfAvatar(0);
       this.updatePlayers(0);
       await this.fire?.whenReady();
+      // Keep the instanced placeholders until a visitor approaches the cabins.
+      // The first load must not compete with the fire or the selected avatar.
+      const cove = this.cove;
+      if (!this.disposed && cove instanceof Cove) {
+        this.pendingFurniture = () => { void loadShelterFurniture(cove.shelterMeshes, cove.replaceShelterFurniture, () => this.disposed); };
+      }
       // Asset decoding and the first shader compilations are not steady-state frame costs.
       this.qualityWarmupUntil = performance.now() + 3000;
       this.frameAvg = 16;
@@ -998,7 +1009,6 @@ export class BeachEngine {
     this.obstacles.push({ x: FIRE.x, z: FIRE.z, r: 1.35 });
     this.lanterns = new SkyLanterns(this.scene, this.mobile ? 16 : 22);
     this.lanterns.setAmount(this.daylight.lanterns);
-    buildStargazingZone(this.scene);
     this.updateStargazingState();
   }
 
@@ -1176,7 +1186,12 @@ export class BeachEngine {
   get isPavilionSeated() { return Boolean(this.pavilionSeat); }
   get isBedLying() { return Boolean(this.skyRest?.spotId.startsWith("hut-") || uyuniHotelForSpot(this.skyRest?.spotId)); }
   private get fixedSeat() { return this.onsenSeat ?? this.benchSeat ?? this.pavilionSeat ?? null; }
-  private floatingPose(slot: StargazingSlot | null): StargazingSlot | null {
+  private restPose(slot: StargazingSlot | null): StargazingSlot | null {
+    // Retain the shared server anchors. The beach blanket has room for the
+    // full hair silhouettes when all eight bodies shift 20 cm along their radii.
+    if (slot?.spotId === "starlight" && this.mapId === "beach") {
+      return { ...slot, ...stargazingBodyPoint(slot, STARGAZING.feetRadius - STARGAZING.blanketFeetRadius), faceUp: true };
+    }
     if (slot?.spotId !== "onsen-float") return slot;
     // x, z and yaw describe the middle of the body and where it is heading. The feet lead and the head trails.
     const head = slot.yaw + Math.PI, t = this.time, i = slot.slot;
@@ -1521,7 +1536,9 @@ export class BeachEngine {
       this.skyLook = { yaw: 0, pitch: 0 };
       this.setView("third");
       this.self.x = slot.x; this.self.z = slot.z;
-      this.self.yaw = slot.yaw; this.self.pitch = this.floating ? 0.5 : 1.25;
+      this.self.yaw = slot.yaw;
+      const onBlanket = this.mapId === "beach" && slot.spotId === STARGAZING.id;
+      this.self.pitch = this.floating ? 0.5 : onBlanket ? 1.48 : 1.25;
       this.orbitYaw = this.floating ? slot.yaw + 1.4 : slot.yaw; // From straight behind, a reclined body is only the back of a head.
       this.eyeHeight = (slot.avatarY ?? STARGAZING.avatarY) + 0.16;
     } else if (state.pose === "standing" && (layerChanged || this.skyRest || this.fixedSeat)) {
@@ -1877,7 +1894,7 @@ export class BeachEngine {
       let best = 28;
       for (const [id, p] of this.players) {
         const v = p.sprite.position.clone();
-        const resting = claimedRestSlot(p.data);
+        const resting = this.restPose(claimedRestSlot(p.data));
         if (resting) {
           const middle = stargazingBodyPoint(resting, AVATAR_HEIGHT / 2);
           v.set(middle.x, resting.avatarY ?? STARGAZING.avatarY, middle.z);
@@ -2046,7 +2063,7 @@ export class BeachEngine {
   private careAnchor(pid: string | null): CareAnchor | null {
     const node = pid === null ? null : this.players.get(pid);
     if (pid !== null && !node) return null;
-    const resting = this.floatingPose(node ? claimedRestSlot(node.data) : this.skyRest);
+    const resting = this.restPose(node ? claimedRestSlot(node.data) : this.skyRest);
     const seated = node ? claimedSeatSlot(node.data) : this.fixedSeat;
     if (pid === null && this.view === "first") {
       const direction = this.camera.getWorldDirection(new THREE.Vector3());
@@ -2601,7 +2618,7 @@ export class BeachEngine {
 
   /** Lying eyes look at the sky; the alternate camera keeps all eight mats in view. */
   private placeStargazingCamera(dt: number) {
-    const resting = this.floatingPose(this.skyRest);
+    const resting = this.restPose(this.skyRest);
     if (!resting) return;
     if (resting.spotId === "onsen-float") {
       const surface = resting.avatarY!;
@@ -2659,7 +2676,7 @@ export class BeachEngine {
       return;
     }
     const elevation = THREE.MathUtils.clamp(this.self.pitch, SKY_VIEW.thirdMinPitch, SKY_VIEW.thirdMaxPitch);
-    const reach = stargazingCameraDistance(this.camera.fov, this.camera.aspect, elevation);
+    const reach = stargazingCameraDistance(this.camera.fov, this.camera.aspect, elevation, this.mapId === "beach");
     const horizontal = Math.cos(elevation) * reach;
     const wanted = new THREE.Vector3(STARGAZING.x + Math.sin(this.orbitYaw) * horizontal,
       Math.sin(elevation) * reach + 0.4, STARGAZING.z + Math.cos(this.orbitYaw) * horizontal);
@@ -2876,7 +2893,7 @@ export class BeachEngine {
     if (!chibi || !n) return;
     const tooClose = (this.activeBunkerId || this.cloudSpa || this.baikal || this.seaHideout) && Math.hypot(this.camera.position.x - this.self.x, this.camera.position.z - this.self.z) < 1.35;
     const shown = this.view === "third" && !tooClose;
-    const posed = Boolean(this.floatingPose(this.skyRest) || this.fixedSeat || this.restSeat || this.garden?.isRiding);
+    const posed = Boolean(this.skyRest || this.fixedSeat || this.restSeat || this.garden?.isRiding);
     const use = shown && !posed;
     chibi.object.visible = use;
     if (!use) { chibi.resetFollow(); return; }
@@ -2896,7 +2913,7 @@ export class BeachEngine {
     const tooClose = (this.activeBunkerId || this.cloudSpa || this.baikal || this.seaHideout) && Math.hypot(this.camera.position.x - this.self.x, this.camera.position.z - this.self.z) < 1.35;
     const shown = this.view === "third" && !tooClose;
     const avatar = this.syncAvatar(n, this.skin, this.self.x, this.self.z);
-    const lying = this.floatingPose(this.skyRest);
+    const lying = this.restPose(this.skyRest);
     const boatSeat = this.garden?.isRiding ? boatSeatAt(this.garden.boatPose, this.time) : null;
     avatar?.update(dt, {
       ...this.self, y: this.selfFloorY() + (this.bunkerClimbOffset ?? 0), visible: shown, lying,
@@ -3041,8 +3058,24 @@ export class BeachEngine {
     if (ledge !== null) return ledge;
     const spring = hotSpringFloorHeight(x, z);
     if (spring !== null) return spring;
-    if (this.mapId === "beach" && z < 0) return sandHeight(z);
-    return SHELTERS.find((s) => Math.abs(x - s.x) <= s.width / 2 && Math.abs(z - s.z) <= s.depth / 2)?.floorY ?? 0;
+    if (this.mapId === "beach") {
+      if (z < 0) return sandHeight(z);
+      const d = (x - STARGAZING.x) ** 2 + (z - STARGAZING.z) ** 2;
+      if (d < STARGAZING.blanketRadius ** 2) return STARGAZING.blanketY;
+    }
+    for (const s of SHELTERS) {
+      const dx = Math.abs(x - s.x);
+      if (dx > s.width / 2 || z > s.z + s.depth / 2) continue;
+      const front = s.z - s.depth / 2;
+      if (z >= front) return s.floorY;
+      if (this.mapId !== "beach" || z < front - 1.41) continue;
+      // From the deck edge out to the sand: threshold, mat over the step, then the low landing.
+      if (z >= front - 0.1) return 0.15;
+      if (dx <= 1.32 && z <= front - 0.18 && z >= front - 1.3) return 0.102;
+      if (dx <= s.width / 2 - 0.2 && z >= front - 0.53) return 0.09;
+      if (dx <= 1.98) return 0.08;
+    }
+    return 0;
   }
 
   private nearbySeat() {
@@ -3131,7 +3164,7 @@ export class BeachEngine {
       const frame = charFrame(walking, p.animT);
       const turn = p.target.yaw - p.cur.yaw;
       if (!fixed && !p.motion) p.cur.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * smooth;
-      const resting = this.floatingPose(claimed && drifting ? { ...claimed, x: p.cur.x, z: p.cur.z, yaw: p.cur.yaw } : claimed);
+      const resting = this.restPose(claimed && drifting ? { ...claimed, x: p.cur.x, z: p.cur.z, yaw: p.cur.yaw } : claimed);
       // Pavilion seats are on the deck edge with legs over the side: the folded sprite stands on the ground below.
       const pavilionSeat = seated !== null ? (this.seaHideout ? claimedHideoutSeat(p.data) : this.baikal ? claimedBaikalSeat(p.data) : this.cloudSpa ? claimedCloudSpaSeat(p.data) : this.uyuni ? claimedBunkerSeat(p.data) : this.garden ? claimedGardenSeat(p.data) : claimedPavilionSeat(p.data)) : null;
       if (!renderSeat) shapeSeatedAvatar(p.sprite, null);
@@ -3169,7 +3202,7 @@ export class BeachEngine {
       if (pid === this.selected) selectedNode = p;
     }
     if (selectedNode) {
-      const resting = this.floatingPose(claimedRestSlot(selectedNode.data));
+      const resting = this.restPose(claimedRestSlot(selectedNode.data));
       const point = resting ? stargazingBodyPoint(resting, AVATAR_HEIGHT / 2) : selectedNode.cur;
       this.ring.position.set(point.x, resting ? (resting.avatarY ?? STARGAZING.avatarY) + 0.01 : this.deckHeight(point.x, point.z) + 0.03, point.z);
       const s = 1 + Math.sin(this.time * 5) * 0.07;
@@ -3234,6 +3267,10 @@ export class BeachEngine {
       this.cove.setFireFlare(this.fire?.flareAmount ?? 0);
       if (this.fire) this.cove.setFireTint(this.fire.lightColor);
       this.cove.update(this.time, this.camera);
+      if (this.pendingFurniture && SHELTERS.some(hut => Math.hypot(this.self.x - hut.x, this.self.z - hut.z, this.camera.position.y - hut.floorY) < 15)) {
+        this.pendingFurniture();
+        this.pendingFurniture = undefined;
+      }
       (this.seaMat.uniforms.uCamPos.value as THREE.Vector3).copy(this.camera.position);
       this.lanterns?.update(this.time);
     }

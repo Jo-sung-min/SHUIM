@@ -11,6 +11,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { assets } from "./assets-fixture.mjs";
 import { readAssetBytes } from "./asset-bytes-fixture.mjs";
 import * as sparklerTiming from "../lib/beach/sparkler-timing.ts";
+import { STARGAZING } from "../lib/beach/stargazing.ts";
 const { SPARKLER_DRAW_END, SPARKLER_RELEASE_END } = sparklerTiming;
 
 const bytes = await readAssetBytes("/beach/models/tripo-male-rigged-mobile-v3.glb");
@@ -338,6 +339,24 @@ test("standing, seated, and lying actors use the scene's feet and seat coordinat
     }
   }
   pool.dispose();
+});
+
+test("both lying avatars keep their hair clear of neighboring heads on the eight-person beach blanket", async () => {
+  const halfAngle = Math.PI / STARGAZING.capacity;
+  for (const kind of ["male", "female"]) {
+    const api = runtime(() => model(kind), kind), pool = new api.BeachAvatarModels(kind);
+    await pool.load();
+    const actor = pool.create(), object = mesh(actor), p = new THREE.Vector3();
+    // Center the blanket at the origin. Every other slot is a rotation of this one.
+    actor.update(0, state({ lying: { x: 0, z: STARGAZING.blanketFeetRadius, yaw: 0, faceUp: true } }));
+    let clearance = Infinity;
+    for (let i = 0; i < object.geometry.attributes.position.count; i++) {
+      object.getVertexPosition(i, p).applyMatrix4(object.matrixWorld);
+      clearance = Math.min(clearance, p.z * Math.sin(halfAngle) - Math.abs(p.x) * Math.cos(halfAngle));
+    }
+    pool.dispose();
+    assert.ok(clearance > .02, `${kind} needs 2 cm on either side of its sector, measured ${clearance.toFixed(3)} m`);
+  }
 });
 
 test("wave and hug animate the arms while preserving the repaired hands, and expire cleanly", async () => {

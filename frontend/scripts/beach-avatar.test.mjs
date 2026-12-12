@@ -372,7 +372,12 @@ test("the local 3D avatar hides in first person and receives the authoritative r
   engine.view = "third";
   const lying = stargazing.claimedStargazingSlot({ pose: "lying", spotId: "starlight", slot: 2 });
   engine.skyRest = lying; engine.self.moving = false; engine.updateSelfAvatar(0.1);
-  assert.equal(avatar.states.at(-1).lying, lying);
+  const placed = avatar.states.at(-1).lying;
+  assert.equal(placed.slot, lying.slot);
+  assert.equal(placed.yaw, lying.yaw);
+  assert.ok(Math.abs(placed.x - stargazing.STARGAZING.x - stargazing.STARGAZING.blanketFeetRadius) < 1e-6);
+  assert.equal(placed.faceUp, true);
+  assert.equal(engine.skyRest, lying, "rendering on the blanket preserves the authoritative slot");
   assert.equal(engine.selfNode.shadow.visible, false);
   engine.skyRest = null; engine.benchSeat = benches.FIRE_BENCH_SEATS[3]; engine.updateSelfAvatar(0.1);
   assert.equal(avatar.states.at(-1).seated, engine.benchSeat);

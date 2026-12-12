@@ -29,9 +29,9 @@ function surfaceTexture(name: string, color = false) {
 }
 
 /** Photograph-based rock stays at a consistent real-world scale, including on the cliff tops. */
-function rockMaterial(originalWall = false) {
+function rockMaterial(map: THREE.Texture, normalMap: THREE.Texture, originalWall = false) {
   const material = new THREE.MeshStandardMaterial({
-    map: surfaceTexture("rock", true), normalMap: surfaceTexture("rock-normal"),
+    map, normalMap,
     normalScale: new THREE.Vector2(originalWall ? 0.65 : 0.55, originalWall ? 0.65 : 0.55),
     color: originalWall ? 0xe9e6df : 0xf1eee5, roughness: 0.97,
   });
@@ -156,13 +156,21 @@ export class Cove {
   private neutralSky = new THREE.Color(0xf4f7fa);
   private nightLights: ReturnType<typeof buildNightLights>;
   private shelterLights: THREE.PointLight[] = [];
+  readonly shelterMeshes = new THREE.Group();
+  private shelterBounds = new THREE.Box3();
+  private shadowBounds = new THREE.Box3();
+  private lightOffset = new THREE.Vector3();
+  private viewVolume = new THREE.Frustum();
+  private viewProjection = new THREE.Matrix4();
+  readonly replaceShelterFurniture: ReturnType<typeof buildShelters>;
   private hotSpring: ReturnType<typeof buildHotSpring>;
   private lastUpdateTime: number | null = null;
 
-  constructor(scene: THREE.Scene, obstacles: Obstacle[]) {
+  constructor(scene: THREE.Scene, obstacles: Obstacle[], panorama?: THREE.Texture | null, blanket?: { x: number; z: number }, mobile = false) {
     this.sun.position.set(-32, 70, -48);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    const shadowSize = mobile ? 1024 : 2048;
+    this.sun.shadow.mapSize.set(shadowSize, shadowSize);
     this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -48;
     this.sun.shadow.camera.right = this.sun.shadow.camera.top = 48;
     this.sun.shadow.camera.near = 0.5;
@@ -173,12 +181,19 @@ export class Cove {
     this.sun.target.position.set(0, 0, 15);
     this.firelight.position.set(CAMPFIRE.x, 1.1, CAMPFIRE.z);
     scene.add(this.ambient, this.sun, this.sun.target, this.firelight);
-    buildShelters(scene);
+    this.shelterMeshes.name = "cove-cabins";
+    scene.add(this.shelterMeshes);
+    this.replaceShelterFurniture = buildShelters(scene, panorama, this.shelterMeshes);
+    // Packed furniture fits inside the shell. Keep the lights outside the
+    // group so looking away never changes the shader's light count.
+    this.shelterBounds.setFromObject(this.shelterMeshes).expandByScalar(0.25);
     scene.traverse((object) => {
       if (object instanceof THREE.PointLight && object.name.startsWith("shelter-light-")) this.shelterLights.push(object);
     });
 
-    const rock = rockMaterial();
+    // Both materials sample the same world-space projection and differ only in tint and normal strength.
+    const rockMap = surfaceTexture("rock", true), rockNormal = surfaceTexture("rock-normal");
+    const rock = rockMaterial(rockMap, rockNormal);
     const woodMap = surfaceTexture("wood", true);
     const woodNormal = surfaceTexture("wood-normal");
     woodMap.repeat.set(1, 2);
@@ -191,7 +206,7 @@ export class Cove {
     const leaf = new THREE.MeshStandardMaterial({ color: 0x737552, side: THREE.DoubleSide, roughness: 1 });
 
     // Restore the original stone walls while retaining the new beach and local lighting.
-    const cliff = new THREE.Mesh(this.cliffGeometry(), rockMaterial(true));
+    const cliff = new THREE.Mesh(this.cliffGeometry(), rockMaterial(rockMap, rockNormal, true));
     cliff.name = "cove-original-ridge";
     cliff.castShadow = cliff.receiveShadow = true;
     scene.add(cliff);
@@ -279,7 +294,7 @@ export class Cove {
         floatingLanterns.push(new THREE.Vector3(x, y, z));
       }
     }
-    this.nightLights = buildNightLights(scene, lanterns, floatingLanterns);
+    this.nightLights = buildNightLights(scene, lanterns, floatingLanterns, blanket);
 
     // Thin curved dune-grass blades stay along the outer edge of the walkable sand.
     const grassGeometry = new THREE.PlaneGeometry(0.035, 0.6, 1, 4);
@@ -406,6 +421,17 @@ export class Cove {
   }
 
   update(time: number, camera?: THREE.Camera) {
+    if (camera) {
+      // Wide instanced batches have spheres reaching far beyond the doors.
+      // Cull the whole row only when both the rooms and their shadows miss the view.
+      camera.updateWorldMatrix(true, false);
+      this.viewVolume.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      this.lightOffset.subVectors(this.sun.target.position, this.sun.position);
+      this.lightOffset.multiplyScalar(this.shelterBounds.max.y / Math.max(1, -this.lightOffset.y));
+      this.lightOffset.y = 0;
+      this.shadowBounds.copy(this.shelterBounds).translate(this.lightOffset).union(this.shelterBounds);
+      this.shelterMeshes.visible = this.viewVolume.intersectsBox(this.shadowBounds);
+    }
     this.nightLights.update?.(time);
     this.hotSpring.update(time, camera);
     const dt = this.lastUpdateTime === null ? 1 / 60 : THREE.MathUtils.clamp(time - this.lastUpdateTime, 0, 0.1);

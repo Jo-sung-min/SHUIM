@@ -7,7 +7,7 @@ const MODEL_URL = "/beach/models/tripo-firewood-mobile-v2.glb";
 const MODEL_WIDTH = 1.82;
 
 /** Dispose loaded resources even when the visitor leaves before GLTFLoader completes. */
-function disposeModel(root: THREE.Object3D) {
+export function disposeModel(root: THREE.Object3D) {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();

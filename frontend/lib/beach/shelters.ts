@@ -34,8 +34,8 @@ const FRONT_DOOR_HALF_WIDTH = 1.6;
 // A tall gable: the eaves stay where they were and the ridge climbs, so the room gains height, not footprint.
 const ROOF_RUN_OVERHANG = 0.6, RIDGE_Y = 7.2, ROOF_RISE = 3.5;
 const GLAZING_EDGE = 5.3, GLAZING_PLINTH = 0.46, DOOR_HEAD = 2.9, GLAZING_GAP = 0.12;
-const BRONZE = 0x2b2622;
-const NIGHT_TIMBER_GLOW = 0.3;
+const BRONZE = 0x755034;
+const NIGHT_TIMBER_GLOW = 0.21;
 
 /** Sea-facing doors and windows lead through a lounge into the deeper sleeping area. */
 export const SHELTERS: readonly Shelter[] = [
@@ -121,7 +121,9 @@ export const SHELTER_COLLIDERS: readonly ShelterCollider[] = SHELTERS.flatMap((s
   ];
 });
 
+export type ShelterFurniture = "bed" | "sofa" | "table";
 type Part = {
+  furniture?: ShelterFurniture;
   x: number; y: number; z: number;
   width: number; height: number; depth: number;
   color: number;
@@ -146,12 +148,22 @@ function shelterTexture(file: string, color = false): THREE.Texture | null {
 }
 
 /** Give every board real-world grain scale even though its geometry is instanced. */
-function shelterSurface(material: THREE.MeshStandardMaterial, tileSize: number, interiorGlow?: { value: number }): void {
+function shelterSurface(material: THREE.MeshStandardMaterial, tileSize: number, interiorGlow?: { value: number }, limewash = false): void {
   const centers = SHELTERS.map((shelter) => `vec2(${shelter.x.toFixed(2)}, ${shelter.z.toFixed(2)})`).join(", ");
   const roofRun = (SHELTERS[0].width / 2 + ROOF_RUN_OVERHANG).toFixed(3);
   material.onBeforeCompile = (shader) => {
     if (interiorGlow) {
       shader.uniforms.uShelterGlow = interiorGlow;
+      // Keep the scanned grain, with a pale lime finish on walls and honey oak on the deck.
+      shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
+        #ifdef USE_MAP
+          vec3 grain = texture2D(map, vMapUv).rgb;
+          float value = dot(grain, vec3(0.4, 0.45, 0.15));
+          diffuseColor.rgb *= ${limewash
+            ? "vec3(0.73 + 0.45 * value)"
+            : "mix(vec3(0.18, 0.12, 0.075), vec3(0.92, 0.71, 0.46), smoothstep(0.0, 0.44, value)) + grain * 0.24"};
+        #endif
+      `);
       shader.vertexShader = shader.vertexShader.replace("#include <common>", `
         #include <common>
         varying vec3 vShelterWorld;
@@ -172,9 +184,12 @@ function shelterSurface(material: THREE.MeshStandardMaterial, tileSize: number, 
         const vec2 shelterCenters[${SHELTERS.length}] = vec2[${SHELTERS.length}](${centers});
         for (int i = 0; i < ${SHELTERS.length}; i++) {
           vec2 away = abs(vShelterWorld.xz - shelterCenters[i]);
-          // Only faces inside the walls and under the roof: the outside of the house stays in the dark.
-          if (away.x < 5.3 && away.y < 5.6 && vShelterWorld.y < ${RIDGE_Y.toFixed(3)} - ${ROOF_RISE.toFixed(3)} * away.x / ${roofRun}) {
-            totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.8, 0.58) * uShelterGlow;
+          if (away.x < 6.2 && away.y < 7.1) {
+            float roof = ${RIDGE_Y.toFixed(3)} - ${ROOF_RISE.toFixed(3)} * away.x / ${roofRun};
+            float spill = 1.0 - smoothstep(5.4, 6.9, away.y);
+            spill *= 1.0 - smoothstep(5.1, 6.2, away.x);
+            spill *= 1.0 - smoothstep(roof - 0.05, roof + 0.1, vShelterWorld.y);
+            totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.68, 0.38) * uShelterGlow * spill;
             break;
           }
         }
@@ -210,22 +225,25 @@ function shelterSurface(material: THREE.MeshStandardMaterial, tileSize: number, 
       #endif
     `);
   };
-  material.customProgramCacheKey = () => `shelter-surface-${tileSize}-${interiorGlow ? "glow" : "plain"}`;
+  material.customProgramCacheKey = () => `shelter-surface-${tileSize}-${limewash ? "lime" : interiorGlow ? "glow" : "plain"}`;
 }
 
 /** Furniture, textiles and the open roof share instance batches across all three pavilions. */
-export function buildShelters(scene: THREE.Scene): void {
+export function buildShelters(scene: THREE.Scene, panorama?: THREE.Texture | null, meshes: THREE.Object3D = scene): (kind: ShelterFurniture) => void {
   const floor: Part[] = [], walls: Part[] = [], frame: Part[] = [], roof: Part[] = [];
   const fabric: Part[] = [], woven: Part[] = [], metal: Part[] = [], glass: Part[] = [];
   const duvets: Part[] = [], pillows: Part[] = [];
+  const prints: Part[] = [];
   const curtains: Part[] = [], leaves: Part[] = [], pots: Part[] = [], lanterns: Part[] = [];
   const warmLights: THREE.PointLight[] = [];
   const panes: Part[] = [], doorGlass: Part[] = [], stones: Part[] = [], flues: Part[] = [], flames: Part[] = [], hearthGlows: Part[] = [];
-  const add = (parts: Part[], x: number, y: number, z: number, width: number, height: number, depth: number, color: number, rotationZ = 0, rotationX = 0, rotationY = 0) => {
-    parts.push({ x, y, z, width, height, depth, color, rotationZ, rotationX, rotationY });
+  const partAdder = (furniture?: ShelterFurniture) => (parts: Part[], x: number, y: number, z: number, width: number, height: number, depth: number, color: number, rotationZ = 0, rotationX = 0, rotationY = 0) => {
+    parts.push({ x, y, z, width, height, depth, color, rotationZ, rotationX, rotationY, furniture });
   };
+  const add = partAdder(), addBed = partAdder("bed"), addSofa = partAdder("sofa"), addTable = partAdder("table");
   const wallPanel = (x: number, bottom: number, z: number, width: number, height: number, depth: number, palette: readonly number[]) => {
     const rows = Math.ceil(height / 0.18), rowHeight = height / rows;
+    add(walls, x, bottom + height / 2, z, width - 0.045, height, depth - 0.045, 0x856847);
     for (let row = 0; row < rows; row++) add(walls, x, bottom + (row + 0.5) * rowHeight, z,
       width, rowHeight - 0.004, depth, palette[row % palette.length]);
   };
@@ -250,19 +268,27 @@ export function buildShelters(scene: THREE.Scene): void {
     const bedZ = z + BED_FURNITURE_OFFSET_Z, loungeZ = z + LOUNGE_OFFSET_Z;
     const left = x - width / 2 + 0.1, right = x + width / 2 - 0.1;
     const front = z - depth / 2 + 0.1, back = z + depth / 2 - 0.1;
-    const timber = [0xc8a47b, 0xd4b58a, 0xc4a17a, 0xd0af85];
+    const timber = [0xfff0d2, 0xf9e6ca, 0xf6e4c9, 0xffedcf];
     const cedar = [0xa8835a, 0xb59569, 0xaf8a5f, 0xb18e64];
-    const accent = [0x9da58d, 0x98a9ab, 0xc5a38b][shelterIndex];
+    const accent = [0x698764, 0x367e80, 0xc47352][shelterIndex];
+    const roofColor = [0x476257, 0x355d65, 0x925342][shelterIndex];
     const brass = 0xc4a46c;
 
     // Broad, continuous floorboards carry the eye from the beach into the lounge.
     const plankCount = 41, plankWidth = width / plankCount;
+    add(frame, x, 0.079, z, width - 0.02, 0.04, depth - 0.02, 0x634534);
     for (let i = 0; i < plankCount; i++) {
       add(floor, x - width / 2 + plankWidth * (i + 0.5), floorY - 0.06, z,
-        plankWidth - 0.008, 0.12, depth, timber[i % timber.length]);
+        plankWidth - 0.006, 0.12, depth, cedar[i % cedar.length]);
     }
     add(frame, x, 0.075, front - 0.1, width, 0.15, 0.2, 0x98704d);
     add(floor, x, 0.045, front - 0.36, width - 0.4, 0.09, 0.54, 0xd1b18b);
+    // The low landing extends just to the tips of the open doors.
+    add(floor, x, 0.04, front - 1.07, 3.96, 0.08, 0.88, 0xe2c294);
+    add(woven, x, 0.095, front - 0.84, 2.64, 0.014, 1.12, 0xe4cdab);
+    for (const side of [-1, 1]) for (const stripe of [1.09, 1.18]) {
+      add(woven, x + side * stripe, 0.104, front - 0.84, 0.036, 0.006, 1.1, accent);
+    }
     // Recessed strips add a warm edge without adding any extra real-time lights.
     add(glass, x, floorY - 0.055, front - 0.205, width - 0.45, 0.018, 0.018, 0xffdc9d);
     add(glass, x, floorY + 0.05, back - 0.112, width - 0.55, 0.018, 0.018, 0xffdc9d);
@@ -315,16 +341,36 @@ export function buildShelters(scene: THREE.Scene): void {
       add(frame, columnX, 3.6, z, 0.3, 0.27, depth + 0.65, 0x91663f);
     }
     add(frame, x, 3.6, back, width, 0.29, 0.3, 0x91663f);
-    add(frame, x, 2.01, back - 0.1, 0.22, 3.6, 0.22, 0xa27a52);
+    // Slatted headboard alcove with a concealed light above the print.
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 9; i++) {
+        add(frame, x + side * (2.32 + i * 0.125), 1.94, back - 0.15, 0.082, 3.5, 0.10, 0xc5925f);
+      }
+      add(glass, x + side * 2.22, 1.96, back - 0.16, 0.025, 3.26, 0.03, 0xffc278);
+    }
+    add(glass, x, 3.425, back - 0.175, 4.34, 0.025, 0.025, 0xffce85);
 
     // A tall open gable, with a visible underside and repeated exposed rafters.
     const roofAngle = Math.atan2(roofRise, roofRun), roofLength = Math.hypot(roofRun, roofRise);
-    const roofDepth = depth + 1.0, roofBoards = 27;
+    const roofDepth = depth + 1.5, roofBoards = 27;
     for (const side of [-1, 1]) {
+      const fasciaZ = z - roofDepth / 2 - 0.07;
+      const rakeX = x + side * roofRun / 2, rakeY = ridgeY - roofRise / 2;
+      // The painted cap wraps over the exposed rafters. All the seams share
+      // the existing metal draw and the light beneath follows the same rake.
+      add(metal, rakeX, rakeY + 0.11, z, roofLength + 0.1, 0.055, roofDepth + 0.2, roofColor, -side * roofAngle);
+      for (let i = 0; i <= 18; i++) {
+        add(metal, rakeX, rakeY + 0.16, z - roofDepth / 2 + i * roofDepth / 18,
+          roofLength + 0.1, 0.047, 0.046, roofColor, -side * roofAngle);
+      }
+      add(frame, rakeX, rakeY - 0.055, fasciaZ, roofLength + 0.14, 0.32, 0.17, 0xdab180, -side * roofAngle);
+      add(metal, rakeX, rakeY + 0.145, fasciaZ - 0.035, roofLength + 0.22, 0.095, 0.19, accent, -side * roofAngle);
+      add(glass, rakeX, rakeY - 0.176, fasciaZ - 0.091, roofLength + 0.04, 0.031, 0.02, 0xffc275, -side * roofAngle);
+      add(frame, x + side * roofRun, ridgeY - roofRise - 0.06, z, 0.14, 0.25, roofDepth + 0.15, 0xcda77b);
       for (let board = 0; board < roofBoards; board++) {
         const boardZ = z - roofDepth / 2 + (board + 0.5) * roofDepth / roofBoards;
         add(roof, x + side * roofRun / 2, ridgeY - roofRise / 2, boardZ,
-          roofLength, 0.13, roofDepth / roofBoards + 0.008, cedar[(board + shelterIndex) % cedar.length], -side * roofAngle);
+          roofLength, 0.13, roofDepth / roofBoards, cedar[(board + shelterIndex) % cedar.length], -side * roofAngle);
       }
       for (let rafter = 0; rafter < 11; rafter++) {
         const rafterZ = z - roofDepth / 2 + rafter * roofDepth / 10;
@@ -343,7 +389,57 @@ export function buildShelters(scene: THREE.Scene): void {
       }
     }
     add(frame, x, ridgeY - 0.14, z, 0.24, 0.28, roofDepth + 0.12, 0x875c3c);
-    add(roof, x, ridgeY + 0.06, z, 0.28, 0.12, roofDepth + 0.12, 0x805438);
+    add(metal, x, ridgeY + 0.17, z, 0.25, 0.14, roofDepth + 0.32, roofColor);
+
+    // A half-round fanlight fits inside the high transom, above the sea view.
+    const fanY = 4.94, fanR = 1.21, fanZ = front - 0.145;
+    add(lanterns, x, fanY + 0.18, fanZ, 0.45, 0.45, 0.14, 0xffcb7c);
+    for (let i = 0; i < 20; i++) {
+      const angle = Math.PI * (i + 0.5) / 20;
+      add(frame, x + Math.cos(angle) * fanR, fanY + Math.sin(angle) * fanR, fanZ,
+        0.201, 0.08, 0.1, 0xe3b678, angle - Math.PI / 2);
+      if (i % 2 === 0) {
+        const ray = i * Math.PI / 20;
+        add(metal, x + Math.cos(ray) * 0.60, fanY + Math.sin(ray) * 0.60, fanZ, 1.19, 0.036, 0.06, brass, ray);
+      }
+    }
+    for (const side of [-1, 1]) {
+      // Open shutters, framed sconces and flower boxes stay tight to the sill.
+      for (let i = 0; i < 5; i++) {
+        add(frame, x + side * (4.62 + i * 0.135), 2.03, front - 0.165, 0.082, 3.15, 0.12, 0xe4ba88);
+      }
+      for (const dx of [1.67, 5.24]) {
+        add(frame, x + side * dx, 2.02, front - 0.105, 0.17, 3.42, 0.2, 0xb07c52);
+      }
+      const lampX = x + side * 4.94;
+      add(metal, lampX, 2.14, front - 0.28, 0.37, 0.91, 0.16, roofColor);
+      add(glass, lampX, 2.14, front - 0.4, 0.255, 0.68, 0.18, 0xffcb82);
+      for (const tip of [-1, 1]) {
+        add(metal, lampX, 2.14 + tip * 0.365, front - 0.4, 0.34, 0.067, 0.29, brass);
+        add(metal, lampX + tip * 0.146, 2.14, front - 0.486, 0.033, 0.69, 0.034, brass);
+      }
+      const sillX = x + side * 3.69;
+      add(frame, sillX, 0.268, front - 0.29, 2.92, 0.34, 0.35, 0xb88b56);
+      add(metal, sillX, 0.441, front - 0.29, 2.99, 0.065, 0.39, accent);
+      add(metal, sillX, 0.479, front - 0.29, 2.84, 0.018, 0.28, 0x412f20);
+      for (let j = 0; j < 13; j++) {
+        const px = sillX + (j - 6) * 0.212;
+        for (let k = 0; k < 3; k++) {
+          const a = j * 2.4 + k * 2.1 + shelterIndex;
+          add(leaves, px, 0.45, front - 0.32, 0.18, 0.38 + 0.19 * Math.sin(a), 0.36,
+            [0x547448, 0x82995a, 0x395e43][(j + k) % 3], 0.3 * Math.sin(a), 0.04, a);
+        }
+        if (j % 2 === 0) {
+          // Fan the tapered leaves out from the blossom centre, curving towards the beach.
+          const bloomY = .69 + .10 * Math.cos(j);
+          for (let petal = 0; petal < 5; petal++) {
+            const angle = petal * 2 * Math.PI / 5;
+            add(leaves, px - Math.cos(angle) * .012, bloomY - Math.sin(angle) * .012, front - .48,
+              .084, .125, .058, j % 4 ? 0xf48962 : 0xffdda4, Math.PI / 2 - angle, 0, Math.PI);
+          }
+        }
+      }
+    }
     // Two open trusses give the height something to measure itself against.
     for (const trussZ of [z - 2.9, z + 0.9]) {
       const tieY = 4.15, peak = ridgeY - 0.25;
@@ -362,46 +458,44 @@ export function buildShelters(scene: THREE.Scene): void {
     }
 
     // One broad frame and upholstered headboard unite three independently claimable places.
-    add(frame, x, 0.45, bedZ + 0.84, 5.8, 0.2, 2.48, 0xad8155);
-    add(frame, x, 1.03, bedZ + 2.06, 5.8, 1.28, 0.16, 0xa78054);
-    add(fabric, x, 1.12, bedZ + 1.96, 5.58, 0.95, 0.16, 0xe9dfcb);
+    addBed(frame, x, 0.45, bedZ + 0.84, 5.8, 0.2, 2.48, 0xad8155);
+    addBed(frame, x, 1.03, bedZ + 2.06, 5.8, 1.28, 0.16, 0xa78054);
+    addBed(fabric, x, 1.12, bedZ + 1.96, 5.58, 0.95, 0.16, 0xe9dfcb);
     for (const legX of [-2.55, 0, 2.55]) for (const end of [-0.25, 1.87]) {
-      add(frame, x + legX, 0.3, bedZ + end, 0.18, 0.28, 0.18, 0x8d633f);
+      addBed(frame, x + legX, 0.3, bedZ + end, 0.18, 0.28, 0.18, 0x8d633f);
     }
     [-1.9, 0, 1.9].forEach((offset, index) => {
       const bx = x + offset;
-      add(fabric, bx, 0.66, bedZ + 0.82, 1.87, 0.25, 2.4, 0xfffcf3);
+      addBed(fabric, bx, 0.66, bedZ + 0.82, 1.87, 0.25, 2.4, 0xfffcf3);
       // These heights are shared with the lying character: quilt top 1.07, lip 1.105.
-      add(pillows, bx, 0.975, bedZ + 1.42, 1.08, 0.18, 0.54, index === 1 ? 0xebe2d7 : 0xf0eee2, index === 1 ? 0.015 : -0.015, -0.12);
-      add(duvets, bx, 0.97, bedZ + 0.32, 1.88, 0.2, 1.44, 0xfff9ed);
-      add(fabric, bx, 1.085, bedZ + 0.95, 1.85, 0.04, 0.16, 0xf9f3e8);
-      add(woven, bx, 0.73, bedZ - 0.397, 1.88, 0.42, 0.03, 0xf5eddf);
+      addBed(pillows, bx, 0.975, bedZ + 1.42, 1.08, 0.18, 0.54, index === 1 ? 0xebe2d7 : 0xf0eee2, index === 1 ? 0.015 : -0.015, -0.12);
+      addBed(duvets, bx, 0.97, bedZ + 0.32, 1.88, 0.2, 1.44, 0xfff9ed);
+      addBed(fabric, bx, 1.085, bedZ + 0.95, 1.85, 0.04, 0.16, 0xf9f3e8);
+      addBed(woven, bx, 0.73, bedZ - 0.397, 1.88, 0.42, 0.03, 0xf5eddf);
     });
-    for (const side of [-1, 1]) add(fabric, x + side * 2.82, 0.79, bedZ + 0.32, 0.08, 0.37, 1.4, 0xf5eddf);
+    for (const side of [-1, 1]) addBed(fabric, x + side * 2.82, 0.79, bedZ + 0.32, 0.08, 0.37, 1.4, 0xf5eddf);
 
-    // A restrained timber panel grounds the bed on the back wall.
-    add(frame, x, 2.45, back - 0.15, 3.9, 0.88, 0.09, 0x9e7545);
-    add(woven, x, 2.45, back - 0.21, 3.66, 0.66, 0.025, 0xd2b786);
-    for (let slat = 0; slat < 19; slat++) {
-      add(frame, x - 1.71 + slat * 0.19, 2.45, back - 0.24, 0.028, 0.65, 0.025, 0xb89662);
-    }
+    // Timber frame and linen mount above the headboards.
+    add(frame, x, 2.75, back - 0.15, 4.28, 1.48, 0.09, 0x9e7545);
+    add(woven, x, 2.75, back - 0.21, 4.14, 1.34, 0.025, 0xf4e5ca);
+    add(prints, x, 2.75, back - 0.23, 3.93, 1.14, 1, 0xffffff, 0, 0, Math.PI);
 
     // Two inward-facing sofas leave two generous approach aisles around the low central table.
     for (const side of [-1, 1]) {
       const sofaX = x + side * 4.05;
-      add(fabric, sofaX, 0.36, loungeZ - 1.9, 1.5, 0.36, 2.7, 0xdccfb8);
-      add(fabric, x + side * 4.66, 0.84, loungeZ - 1.9, 0.26, 0.72, 2.7, 0xe3d7c2);
-      for (const end of [-3.16, -0.64]) add(fabric, sofaX, 0.72, loungeZ + end, 1.5, 0.44, 0.24, 0xe3d7c2);
+      addSofa(fabric, sofaX, 0.36, loungeZ - 1.9, 1.5, 0.36, 2.7, 0xdccfb8);
+      addSofa(fabric, x + side * 4.66, 0.84, loungeZ - 1.9, 0.26, 0.72, 2.7, 0xe3d7c2);
+      for (const end of [-3.16, -0.64]) addSofa(fabric, sofaX, 0.72, loungeZ + end, 1.5, 0.44, 0.24, 0xe3d7c2);
       for (const seatZ of [-2.55, -1.25]) {
-        add(fabric, x + side * 3.98, 0.605, loungeZ + seatZ, 1.23, 0.19, 1.22, 0xfff8eb);
-        add(fabric, x + side * 4.42, 1.0, loungeZ + seatZ, 0.28, 0.66, 1.18, 0xf3e9d8, side * 0.13);
+        addSofa(fabric, x + side * 3.98, 0.605, loungeZ + seatZ, 1.23, 0.19, 1.22, 0xfff8eb);
+        addSofa(fabric, x + side * 4.42, 1.0, loungeZ + seatZ, 0.28, 0.66, 1.18, 0xf3e9d8, side * 0.13);
       }
       // Keep both deep sitting pockets clear: throws nest between the seats and
       // beside the arms, behind the visitors instead of across their torsos.
       const throwPillows: readonly [number, number][] = [[-3.0, 0xb8734a], [-1.9, accent], [-0.8, 0x8a8a63]];
-      throwPillows.forEach(([pillowZ, tone], index) => add(fabric, x + side * 4.38, 0.94, loungeZ + pillowZ, 0.32, 0.42, 0.43, tone, side * 0.12, (index - 1) * 0.05));
+      throwPillows.forEach(([pillowZ, tone], index) => addSofa(fabric, x + side * 4.38, 0.94, loungeZ + pillowZ, 0.32, 0.42, 0.43, tone, side * 0.12, (index - 1) * 0.05));
       // A wool throw falls over the arm of each sofa.
-      add(fabric, x + side * 4.0, 0.975, loungeZ - 0.64, 0.8, 0.06, 0.3, 0xc99a7c);
+      addSofa(fabric, x + side * 4.0, 0.975, loungeZ - 0.64, 0.8, 0.06, 0.3, 0xc99a7c);
 
       const tableX = x + side * 3.6;
       add(frame, tableX, 0.71, bedZ + 1.3, 0.86, 0.09, 0.9, 0xba9769);
@@ -431,12 +525,12 @@ export function buildShelters(scene: THREE.Scene): void {
     }
 
     // Low profile keeps the sea visible from the bed; the table has a clear route on both sides.
-    add(frame, x, 0.64, loungeZ - 2.15, 2.4, 0.16, 1.0, 0x8f5f36);
-    for (const dx of [-0.85, 0.85]) add(frame, x + dx, 0.39, loungeZ - 2.15, 0.2, 0.36, 0.78, 0x7a4f2d);
-    add(fabric, x - 0.42, 0.75, loungeZ - 2.2, 0.5, 0.05, 0.36, 0xb8734a);
-    add(fabric, x - 0.4, 0.8, loungeZ - 2.18, 0.42, 0.045, 0.3, 0xe2d3b8);
-    add(metal, x + 0.52, 0.735, loungeZ - 2.15, 0.52, 0.025, 0.34, brass);
-    add(glass, x + 0.52, 0.81, loungeZ - 2.15, 0.085, 0.14, 0.085, 0xffdfae);
+    addTable(frame, x, 0.64, loungeZ - 2.15, 2.4, 0.16, 1.0, 0x8f5f36);
+    for (const dx of [-0.85, 0.85]) addTable(frame, x + dx, 0.39, loungeZ - 2.15, 0.2, 0.36, 0.78, 0x7a4f2d);
+    addTable(fabric, x - 0.42, 0.75, loungeZ - 2.2, 0.5, 0.05, 0.36, 0xb8734a);
+    addTable(fabric, x - 0.4, 0.8, loungeZ - 2.18, 0.42, 0.045, 0.3, 0xe2d3b8);
+    addTable(metal, x + 0.52, 0.735, loungeZ - 2.15, 0.52, 0.025, 0.34, brass);
+    addTable(glass, x + 0.52, 0.81, loungeZ - 2.15, 0.085, 0.14, 0.085, 0xffdfae);
     add(woven, x, floorY + 0.024, loungeZ - 2.0, 6.35, 0.045, 3.15, 0xd9c7a8);
     for (const stripe of [-1.41, -1.34, 1.34, 1.41]) {
       add(woven, x, floorY + 0.05, loungeZ - 2 + stripe, 6.16, 0.005, 0.025, accent);
@@ -494,7 +588,8 @@ export function buildShelters(scene: THREE.Scene): void {
     [0xb8734a, 0xe2d3b8, 0x8a8a63, 0xc9a25a].forEach((tone, book) => add(fabric, consoleAt(4.8), floorY + 0.72 + book * 0.05, consoleZ + 0.45, 0.42 - book * 0.03, 0.05, 0.3, tone));
     lantern(consoleAt(4.8), floorY + 0.7, consoleZ - 0.45, 0.17, 0.44);
     add(frame, consoleAt(5.15), 2.15, consoleZ, 0.05, 1.25, 1.6, 0x7e5434);
-    add(woven, consoleAt(5.12), 2.15, consoleZ, 0.02, 1.05, 1.4, accent);
+    add(woven, consoleAt(5.12), 2.15, consoleZ, 0.02, 1.15, 1.5, 0xf4e5ca);
+    add(prints, consoleAt(5.1), 2.15, consoleZ, 1.34, 0.99, 1, 0xffffff, 0, 0, -Math.PI / 2);
 
     // Cove.applyDaylight owns this one warm light per shelter, including the quiet 20:00 state.
     const warmLight = new THREE.PointLight(0xffd3a0, 9, 11, 2);
@@ -506,7 +601,7 @@ export function buildShelters(scene: THREE.Scene): void {
 
   const box = new THREE.BoxGeometry(1, 1, 1);
   const timberBox = new RoundedBoxGeometry(1, 1, 1, 1, 0.012);
-  const cushionBox = new RoundedBoxGeometry(1, 1, 1, 2, 0.15);
+  const cushionBox = new RoundedBoxGeometry(1, 1, 1, 1, 0.15);
   const duvet = createShelterDuvetGeometry(), pillow = createShelterPillowGeometry();
   const curtain = new THREE.PlaneGeometry(1, 1, 16, 18);
   const curtainPositions = curtain.getAttribute("position");
@@ -516,12 +611,16 @@ export function buildShelters(scene: THREE.Scene): void {
     curtainPositions.setXYZ(i, cx * gathered, cy, Math.sin(cx * Math.PI * 10) * 0.09 * gathered + 0.13 * (1 - t) * (1 - t));
   }
   curtain.computeVertexNormals();
-  const leaf = new THREE.PlaneGeometry(1, 1, 2, 10);
+  const leaf = new THREE.PlaneGeometry(1, 1, 2, 8);
   const leafPositions = leaf.getAttribute("position");
+  const leafColors = [];
   for (let i = 0; i < leafPositions.count; i++) {
     const lx = leafPositions.getX(i), t = leafPositions.getY(i) + 0.5;
+    const shade = 0.42 + t * 0.62 + (lx === 0 ? 0.16 : 0);
+    leafColors.push(shade, shade, shade);
     leafPositions.setXYZ(i, lx * Math.sin(Math.PI * t), t, 0.6 * t * t + Math.abs(lx) * 0.15 * Math.sin(Math.PI * t));
   }
+  leaf.setAttribute("color", new THREE.Float32BufferAttribute(leafColors, 3));
   leaf.computeVertexNormals();
   const pot = new THREE.CylinderGeometry(0.5, 0.39, 1, 12);
   const lanternCore = new THREE.SphereGeometry(0.5, 10, 8);
@@ -546,15 +645,28 @@ export function buildShelters(scene: THREE.Scene): void {
     normalMap: shelterTexture("fabric-normal"), roughnessMap: shelterTexture("fabric-roughness"),
     normalScale: new THREE.Vector2(0.2, 0.2), roughness: 1, metalness: 0, side: THREE.DoubleSide,
   });
-  // The wood photo is dark and red: values above 1 lift it to honey-coloured pine.
-  woodMaterial.color.setRGB(1.55, 1.26, 0.88);
+  woodMaterial.color.setRGB(1.15, 1.07, 0.95);
+  const wallsMaterial = new THREE.MeshStandardMaterial({
+    map: woodMaterial.map, normalMap: woodMaterial.normalMap, normalScale: new THREE.Vector2(.09, .09), roughness: .88,
+  });
   const interiorGlow = { value: 0 };
+  shelterSurface(wallsMaterial, 2.4, interiorGlow, true);
   shelterSurface(woodMaterial, 1.8, interiorGlow);
   shelterSurface(fabricMaterial, 0.24);
   const textileMaterial = createShelterTextileMaterial(fabricMaterial.map);
-  const metalMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.65 });
-  const leafMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide });
+  const metalMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.48, metalness: 0.25 });
+  const leafMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, vertexColors: true, side: THREE.DoubleSide });
   const potMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94 });
+  // Reuse the lamp fade and preserve the colour gradients on leaves and petals.
+  for (const plant of [leafMaterial, potMaterial]) {
+    plant.onBeforeCompile = shader => {
+      shader.uniforms.uShelterGlow = interiorGlow;
+      shader.fragmentShader = "uniform float uShelterGlow;\n" + shader.fragmentShader.replace("#include <emissivemap_fragment>", `
+        #include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.66, 0.52, 0.33) * uShelterGlow;
+      `);
+    };
+  }
   const glowMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xffedcf, roughness: 0.6, metalness: 0,
     emissive: 0xffba62, emissiveIntensity: 1.7,
@@ -600,9 +712,9 @@ export function buildShelters(scene: THREE.Scene): void {
   const matrix = new THREE.Object3D(), color = new THREE.Color(), white = new THREE.Color(0xffffff);
   const batches: [string, Part[], THREE.Material, THREE.BufferGeometry][] = [
     // Wall joints sit behind the posts; texture relief supplies their fine grain.
-    ["deck", floor, woodMaterial, timberBox], ["walls", walls, woodMaterial, box],
-    // Thin rattan ribs and rafters need crisp edges, not 108-triangle beveled boxes.
-    ["timber", frame, woodMaterial, box], ["roof", roof, woodMaterial, timberBox],
+    ["deck", floor, woodMaterial, timberBox], ["walls", walls, wallsMaterial, box],
+    // The metal cap and fascia cover the cut edges of the cedar roof boards.
+    ["timber", frame, woodMaterial, box], ["roof", roof, woodMaterial, box],
     ["cushions", fabric, fabricMaterial, cushionBox], ["weave", woven, fabricMaterial, box],
     ["duvets", duvets, textileMaterial, duvet], ["pillows", pillows, textileMaterial, pillow],
     ["lantern-frame", metal, metalMaterial, box], ["lantern-glow", glass, glowMaterial, box],
@@ -612,6 +724,34 @@ export function buildShelters(scene: THREE.Scene): void {
     ["hearth-stone", stones, stoneMaterial, cushionBox], ["stove-flue", flues, metalMaterial, flue],
     ["stove-flames", flames, flameMaterial, flatPlane], ["hearth-glow", hearthGlows, hearthGlowMaterial, flatPlane],
   ];
+  const fallbackBatches = new Map<THREE.InstancedMesh, Part["furniture"][]>();
+  if (panorama) {
+    // Reuse the loaded, display-referred sky photograph for all six prints.
+    // Each cabin looks onto a slightly different part of the same coastline.
+    const seascapes = new THREE.ShaderMaterial({
+      uniforms: { uPhoto: { value: panorama }, uGlow: interiorGlow },
+      toneMapped: false,
+      vertexShader: `
+        attribute vec3 shelterDimensions;
+        varying vec2 vPhotoUv;
+        void main() {
+          float aspect = shelterDimensions.x / shelterDimensions.y;
+          float center = 0.5 + instanceMatrix[3].x * 0.007 + (aspect < 2.0 ? 0.16 : 0.0);
+          vPhotoUv = vec2(center, 0.5) + (uv - 0.5) * vec2(aspect * 0.17, 0.34);
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        uniform sampler2D uPhoto;
+        uniform float uGlow;
+        varying vec2 vPhotoUv;
+        void main() {
+          vec3 paper = mix(texture2D(uPhoto, vPhotoUv).rgb, vec3(1.0, 0.88, 0.69), 0.10);
+          vec3 light = mix(vec3(0.92, 0.87, 0.80), vec3(0.48, 0.34, 0.23), uGlow / ${NIGHT_TIMBER_GLOW.toFixed(2)});
+          gl_FragColor = vec4(paper * light, 1.0);
+        }`,
+    });
+    batches.push(["seascapes", prints, seascapes, flatPlane]);
+  }
   for (const [name, parts, material, template] of batches) {
     const isTimber = material === woodMaterial, geometry = template.clone();
     const dimensions = new Float32Array(parts.length * 3), offsets = new Float32Array(parts.length * 2);
@@ -641,7 +781,34 @@ export function buildShelters(scene: THREE.Scene): void {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-    scene.add(mesh);
+    meshes.add(mesh);
+    if (parts.some(part => part.furniture)) fallbackBatches.set(mesh, parts.map(part => part.furniture));
   }
   for (const geometry of [box, timberBox, cushionBox, duvet, pillow, curtain, leaf, pot, lanternCore, pane, flue, flatPlane]) geometry.dispose();
+
+  // Each model can finish independently. Swap the last live instance into each
+  // vacated slot, keeping its grain, tint and transform together in the same batch.
+  return (kind) => {
+    for (const [mesh, kinds] of fallbackBatches) {
+      if (!kinds.includes(kind)) continue;
+      const attributes = [mesh.instanceMatrix, mesh.instanceColor, mesh.geometry.attributes.shelterDimensions, mesh.geometry.attributes.shelterOffset];
+      for (let i = kinds.length - 1; i >= 0; i--) {
+        if (kinds[i] !== kind) continue;
+        const last = --mesh.count;
+        if (i !== last) {
+          kinds[i] = kinds[last];
+          for (const attr of attributes) {
+            if (!attr) continue;
+            const n = attr.itemSize;
+            attr.array.copyWithin(i * n, last * n, (last + 1) * n);
+          }
+        }
+        kinds.pop();
+      }
+      if (!mesh.count) mesh.visible = false;
+      else for (const attr of attributes) if (attr) attr.needsUpdate = true;
+      mesh.boundingBox = mesh.boundingSphere = null;
+      if (!kinds.some(Boolean)) fallbackBatches.delete(mesh);
+    }
+  };
 }
