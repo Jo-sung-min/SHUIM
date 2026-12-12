@@ -1553,7 +1553,7 @@ export class BeachEngine {
       this.self.pitch = THREE.MathUtils.clamp(this.beforeSkyRest?.pitch ?? 0.07, -0.55, 0.5);
       this.beforeSkyRest = null;
       this.eyeHeight = this.deckHeight(state.x, state.z) + EYE;
-      if (layerChanged && nextLayer) this.orbitYaw = this.self.yaw + 1.05;
+      if (layerChanged && nextLayer) this.orbitYaw = this.self.yaw;
     } else return;
     this.keys.clear(); this.move = { x: 0, y: 0 };
     this.cancelAutoWalk();
@@ -2426,7 +2426,8 @@ export class BeachEngine {
       transition.elapsed = Math.min(transition.elapsed + transitionDt, roomReady ? Infinity : .65);
       if (transition.elapsed >= .7 && !transition.swapped) {
         transition.swapped = true; this.applyRest(transition.confirmed);
-        this.orbitYaw = this.self.yaw + (transition.confirmed.bunkerId ? 1.05 : 0); this.eyeHeight = this.deckHeight(this.self.x, this.self.z) + EYE;
+        this.orbitYaw = this.self.yaw;
+        this.eyeHeight = this.deckHeight(this.self.x, this.self.z) + EYE;
       }
       this.self.moving = false;
       const enter = Boolean(transition.confirmed.bunkerId);
@@ -2793,7 +2794,12 @@ export class BeachEngine {
     if (this.uyuni && (!this.cameraFree(this.followCam) || !this.hotelCameraSightClear(this.followCam, focusY))) { this.followCam.copy(wanted); this.followOffset.copy(aim); }
     this.camera.position.copy(this.followCam);
     // 캐릭터 머리 조금 위를 바라봐서 캐릭터는 화면 아래쪽, 앞 풍경은 위쪽에 넉넉히 들어온다
-    this.camera.lookAt(x, focusY + (ceiling !== null ? 0.45 : this.mobile ? 1.1 : 0.7), z);
+    // The ladder shortens the orbit on arrival. Scale the headroom with it so
+    // the first view stays on the waterfall instead of pitching into the balcony.
+    const headroom = this.activeBunkerId
+      ? Math.min(.45, .4 * Math.hypot(this.followCam.x - x, this.followCam.z - z))
+      : ceiling !== null ? .45 : this.mobile ? 1.1 : .7;
+    this.camera.lookAt(x, focusY + headroom, z);
   }
 
   private hotelCameraSightClear(to: THREE.Vector3, focusY: number) {

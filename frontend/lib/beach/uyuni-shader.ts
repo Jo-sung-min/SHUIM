@@ -157,6 +157,7 @@ uniform sampler2D uSand;
 uniform vec3 uSandTint;
 uniform vec3 uCamPos;
 uniform vec2 uWalker;
+uniform vec4 uLodges;
 uniform vec4 uRipples[${UYUNI_SURFACE.rippleCount}];
 uniform int uRippleLimit;
 uniform float uWaveScale;
@@ -176,6 +177,55 @@ vec2 uyuniStepWave(float distance, float age, float strength, float closeView) {
   float crest = cos(wave * mix(22.0, 12.6, closeView));
   float light = mix(1.0, 0.18 + max(crest, 0.0) * 0.82, closeView);
   return vec2(crest * envelope * mix(0.008, 0.0065, closeView), envelope * mix(0.025, 0.04, closeView) * light);
+}
+
+// Mirror the silhouette analytically in the existing water pass. Intersect a
+// reflected ray with a short barrel vault and deck instead of rendering the world twice.
+vec3 lodgeMirror(vec3 sky, vec2 p, vec3 ray, float night, float ripple) {
+  // A conservative radius around the roof and terrace clips most sky pixels.
+  float along = -dot(p, ray.xz);
+  if (dot(p,p) - max(0., along) * max(0., along) > 120.) return sky;
+  vec2 offset = vec2(0., 1.8);
+  vec2 deck = abs(p + ray.xz * (.28 / ray.y) + offset) - vec2(5.8, 6.7);
+  float edge = max(deck.x, deck.y);
+  if (edge < 0.) return mix(sky, vec3(.065,.039,.032), .87);
+  vec2 rim = abs(p + ray.xz * (.38 / ray.y) + offset) - vec2(5.8,6.7);
+  float line = 1. - smoothstep(.014, .13, abs(max(rim.x, rim.y)));
+  vec3 gold = vec3(1.,.64,.30);
+  sky += gold * line * (.28 + night * .42);
+  // Reject rays heading away from the hut or passing outside its footprint.
+  float invZ = 1. / (ray.z + (ray.z < 0. ? -.0001 : .0001));
+  float mid = -p.y * invZ;
+  float span = abs(invZ) * 5.;
+  float nearZ = max(0., mid - span);
+  float farZ = mid + span;
+  if (farZ < 0. || nearZ * ray.y > 5.5) return sky;
+  vec2 origin = vec2(p.x, -.48);
+  vec2 delta = ray.xy;
+  float a = dot(delta, delta);
+  float t = clamp(-dot(origin, delta) / max(.00001, a), nearZ, farZ);
+  float radius = length(origin + delta * t);
+  if (radius > 5.16) return sky;
+  vec2 front = origin + delta * nearZ;
+  float rimRadius = length(front);
+  float outside = smoothstep(4.45, 5.03, rimRadius);
+  float window = 1. - outside;
+  float seam = 1. - smoothstep(.035,.13,abs(rimRadius - 4.55));
+  // Soft vertical streaks of reflected window light are broken by the small ripples.
+  float depth = max(0., farZ - nearZ);
+  vec2 inner = front + delta * depth;
+  float rear = length(inner);
+  float ribs = .5 + .5 * cos((rear - 4.6) * 5.3);
+  float lining = smoothstep(4.32, 5.2, rear) * (.68 - .22 * ribs);
+  float mural = 1. - smoothstep(.56, 1.36, length(inner - vec2(0., 2.54)));
+  float pendant = 1. - smoothstep(.31, .91, length(front + delta * depth * .43 - vec2(0., 3.55)));
+  float glow = .27 + lining + mural * .54 + .6 * pendant + .035 * ripple;
+  vec3 shade = mix(vec3(.54,.43,.33), vec3(.33,.195,.12), night);
+  vec3 room = gold * glow * (.83 + .17 * night);
+  vec3 reflected = mix(shade, room, window) + gold * (.49 * seam + .10 * outside);
+  reflected *= mix(.34, 1., smoothstep(.08,.74,front.y) + outside * .12);
+  float mask = (1. - smoothstep(4.84,5.1,radius)) * smoothstep(.05,.68,farZ * ray.y);
+  return mix(sky, reflected, mask * (.69 + .025 * ripple));
 }
 
 float uyuniWaterGlint(float alignment, float sharpness) {
@@ -228,6 +278,17 @@ void main() {
   float fresnel = pow(1.0 - facing, 5.0);
   float night = smoothstep(0.55, 1.0, uStars);
   float mirrorNight = smoothstep(0.02, 0.42, uStars);
+  if (uLodges.x != uLodges.z && p.y > -42. && p.y < 85. && abs(p.x) < 68. && dry < 1.) {
+    vec3 ray = reflect(incoming, normal);
+    float glimmer = sin(p.y * 17.7 + p.x * 6.4 + uTime * .7) * sin(p.x * 8.6 - p.y * 11.5 - uTime * .31);
+    ray.y = max(.006, ray.y + .011 * glimmer * waterDetail);
+    ray.x += .003 * glimmer * waterDetail;
+    // Draw the more distant silhouette first in case a sight line crosses both.
+    vec2 a = uLodges.xy, b = uLodges.zw;
+    bool left = p.x < 0.;
+    reflection = lodgeMirror(reflection, p - (left ? b : a), ray, mirrorNight, glimmer);
+    reflection = lodgeMirror(reflection, p - (left ? a : b), ray, mirrorNight, glimmer);
+  }
   vec3 grain = texture2D(uSand, fract(p * 0.18)).rgb;
   vec3 salt = mix(vec3(0.94, 0.955, 0.98), grain, 0.36) * uSandTint;
   float nearFeet = 1.0 - smoothstep(0.8, 5.2, length(p - uWalker));

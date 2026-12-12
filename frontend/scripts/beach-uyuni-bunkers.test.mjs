@@ -235,6 +235,11 @@ test("two furnished rooms share finite mobile-bounded geometry, injected texture
   assert.equal(f.wood.repeat.x, 1); assert.equal(f.cotton.repeat.x, 1);
   assert.equal(f.scene.getObjectByName("uyuni-bunker-boucle-dawn").material.map, f.cotton);
   assert.equal(f.scene.getObjectByName("uyuni-bunker-warm-oak-dawn").material.map, f.wood);
+  const rug = f.scene.getObjectByName("uyuni-bunker-wool-rug-dawn");
+  const { uv, uv1 } = rug.geometry.attributes;
+  assert.equal(rug.material.map.channel, 1, "each border uses its own UVs while the wool relief repeats");
+  assert.equal(uv1.count, uv.count);
+  assert.ok(uv1.array.every(v => v >= 0 && v <= 1));
   cleanup(f);
 });
 
@@ -586,6 +591,13 @@ test("indoor water stays one small animated transparent draw on desktop and phon
     const lake = f.scene.getObjectByName("uyuni-bunker-lagoon-dawn");
     assert.ok(lake.geometry.index.count / 3 <= (mobile ? 1800 : 3200), `the pond and all three brooks share a small mesh (${lake.geometry.index.count / 3} triangles)`);
     assert.equal(lake.material.transparent, true);
+    const { x, z, floorY } = layout.UYUNI_BUNKERS[0];
+    const layers = ["spring-water", "lamp-glow", "painted-goods"].map(name => f.scene.getObjectByName(`uyuni-bunker-${name}-dawn`));
+    for (const dx of [-.65, 0, .65]) for (const y of [2, 2.74]) {
+      const ray = new THREE.Raycaster(new THREE.Vector3(x + dx, floorY + y, z + 17), new THREE.Vector3(0, 0, 1), 0, 3);
+      const hits = layers.map(mesh => ray.intersectObject(mesh)[0]?.distance);
+      assert.ok(hits[0] < hits[1] && hits[1] < hits[2], `the moon fits between the falling water and the bowed wall at ${dx}, ${y}: ${hits}`);
+    }
     assert.ok(Object.values(lake.material.uniforms).every(uniform => !uniform.value?.isTexture), "ripples need no texture or offscreen pass");
     assert.doesNotMatch(lake.material.vertexShader + lake.material.fragmentShader, /sampler|texture2D|textureCube/);
     assert.match(lake.material.vertexShader, /p\.y \+= edge/);

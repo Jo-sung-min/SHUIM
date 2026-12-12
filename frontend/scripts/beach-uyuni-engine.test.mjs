@@ -196,6 +196,7 @@ test("ladder finishes once and resumed visits cancel a suspended old transition"
   assert.equal(engine.bunkerId,null);
   for(let i=0;i<18;i++) engine.updateSelf(.05);
   await finished; assert.equal(engine.bunkerId,"dawn"); assert.equal(engine.bunkerTransition,null); close(engine.bunkerClimbOffset,0);
+  close(engine.orbitYaw,room.arrival.yaw);
   const pending=engine.transitionBunker({ pose:"standing",spotId:null,slot:null,x:room.entry.x,z:room.entry.z,yaw:0,bunkerId:null });
   engine.updateSelf(.2); engine.restoreVisit(bunkerRest(),bunkerRest()); await pending;
   for(let i=0;i<35;i++) engine.updateSelf(.05);
@@ -233,16 +234,21 @@ test("a slow render does not stretch the ladder fade by using the capped movemen
   close(engine.bunkerClimbOffset, 0);
 });
 
-test("arrival frames the lounge beside the ladder and close indoor orbits never render a head inside the lens", () => {
-  const { engine,camera }=bunkerFixture(); engine.setView("third");
-  engine.applyRest(bunkerRest()); engine.updateSelf(.016);
-  close(engine.orbitYaw,Math.PI+1.05);
-  assert.ok(Math.hypot(camera.position.x-engine.self.x,camera.position.z-engine.self.z)>2);
-  assert.equal(engine.hotelCameraSightClear(camera.position,-8.6+1.25),true);
-  assert.equal(engine.selfNode.avatar.states.at(-1).visible,true);
-  engine.orbitYaw=Math.PI; engine.followSnap=true; engine.updateSelf(.016);
-  assert.equal(engine.hotelCameraSightClear(camera.position,-8.6+1.25),true);
-  assert.equal(engine.selfNode.avatar.states.at(-1).visible,false);
+test("both ladder arrivals frame the falls and the avatar returns once the camera clears the ladder", () => {
+  for (const id of ["dawn", "dusk"]) {
+    const { engine,camera }=bunkerFixture(); engine.setView("third");
+    engine.applyRest(bunkerRest(id)); engine.updateSelf(.016);
+    close(engine.orbitYaw,Math.PI);
+    const direction=camera.getWorldDirection(new THREE.Vector3());
+    assert.ok(direction.z > .995, "the waterfall stays centered even under the balcony");
+    const focusY=hotSpring.bunkerById(id).floorY+1.25;
+    assert.equal(engine.hotelCameraSightClear(camera.position,focusY),true);
+    assert.equal(engine.selfNode.avatar.states.at(-1).visible,false);
+    engine.self.z+=2; engine.followSnap=true; engine.updateSelf(.016);
+    assert.ok(Math.hypot(camera.position.x-engine.self.x,camera.position.z-engine.self.z)>2);
+    assert.equal(engine.hotelCameraSightClear(camera.position,focusY),true);
+    assert.equal(engine.selfNode.avatar.states.at(-1).visible,true);
+  }
 });
 
 test("each confirmed map launches the grand show on its own stage", () => {

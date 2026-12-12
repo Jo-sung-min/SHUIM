@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import type { Daylight } from "./daylight";
 import { UYUNI_SURFACE, UYUNI_WATER_FRAGMENT, UYUNI_WATER_VERTEX, uyuniDryAmount } from "./uyuni-shader";
+import { installUyuniLodge } from "./uyuni-lodge";
 import { buildUyuniHotels } from "./uyuni-hotels";
-import { uyuniHotelFloorHeight } from "./uyuni-hotel-layout";
+import { UYUNI_HOTELS, uyuniHotelFloorHeight } from "./uyuni-hotel-layout";
 import { type UyuniBunkerOptions, buildUyuniBunkers } from "./uyuni-bunkers";
 import type { UyuniBunkerId } from "./uyuni-bunker-layout";
 import type { BoardGame } from "./net";
@@ -25,6 +26,7 @@ export class UyuniWorld {
   private lastRippleTime = -Infinity;
   private lastTime: number | null = null;
   private disposed = false;
+  private lodge: ReturnType<typeof installUyuniLodge> | null = null;
   private hotels: ReturnType<typeof buildUyuniHotels> | null = null;
   private bunkers: ReturnType<typeof buildUyuniBunkers> | null = null;
   private indoor = false;
@@ -34,6 +36,7 @@ export class UyuniWorld {
       uniforms: {
         ...skyUniforms,
         uSand: { value: sandTexture }, uSandTint: { value: new THREE.Vector3(1, 1, 1) },
+        uLodges: { value: new THREE.Vector4(0, 0, 0, 0) },
         uCamPos: { value: new THREE.Vector3() }, uWalker: { value: new THREE.Vector2(0, 12) },
         uRipples: { value: this.ripples }, uRippleLimit: { value: this.rippleLimit }, uWaveScale: { value: 1 },
         uFirstPersonWater: { value: 0 }, uWalkWake: { value: 0 }, uWalkDirection: { value: new THREE.Vector2(0, -1) },
@@ -52,7 +55,10 @@ export class UyuniWorld {
     this.sun.castShadow = false;
     scene.add(this.surface, this.fill, this.sun);
     if (hotelTextures) {
+      const [a, b] = UYUNI_HOTELS;
+      material.uniforms.uLodges.value.set(a.x, a.z, b.x, b.z);
       this.hotels = buildUyuniHotels(scene, hotelTextures);
+      this.lodge = installUyuniLodge(this.hotels.root);
       this.bunkers = buildUyuniBunkers(scene, hotelTextures, bunkerOptions);
     }
   }
@@ -77,6 +83,7 @@ export class UyuniWorld {
     if (this.disposed) return;
     this.hotels?.applyDaylight(d);
     const night = THREE.MathUtils.clamp(d.stars, 0, 1);
+    if (this.lodge) this.lodge.night.value = night;
     // The luminous mirror also fills faces from below, so visitors remain readable at night.
     this.fill.intensity = THREE.MathUtils.lerp(1.55, 1.65, night);
     this.fill.color.setRGB(...d.cloud, THREE.SRGBColorSpace).lerp(new THREE.Color(0xbfc8ff), night);
@@ -179,6 +186,8 @@ export class UyuniWorld {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.lodge?.dispose();
+    this.lodge = null;
     this.hotels?.dispose();
     this.hotels = null;
     this.bunkers?.dispose();

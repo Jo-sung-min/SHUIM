@@ -19,7 +19,7 @@ function roundedOutline(width: number, depth: number, radius: number) {
 
 /** Both faces and four rims form a closed shell; inner normals face the open room. */
 function cocoonRoof() {
-  const nx = 32, nz = 12, stride = nx + 1, face = stride * (nz + 1);
+  const nx = 32, nz = 8, stride = nx + 1, face = stride * (nz + 1);
   const positions: number[] = [], uv: number[] = [], indices: number[] = [];
   for (let shell = 0; shell < 2; shell++) {
     const thickness = shell ? 0.13 : 0;
@@ -59,13 +59,13 @@ function cocoonRoof() {
 
 function gatheredCurtain() {
   const positions: number[] = [], uv: number[] = [], indices: number[] = [];
-  const nx = 12, ny = 16;
+  const nx = 16, ny = 8;
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
     const u = i / nx, v = j / ny;
     const gather = 0.4 + 0.6 * Math.pow(Math.abs(v - 0.48) * 2, 0.8);
-    const x = 4.02 + (u - 0.5) * 0.7 * gather;
+    const x = 4.02 + (u - 0.5) * 1.26 * gather - .68 * Math.pow(v, 4);
     const top = 4.55 * Math.sqrt(1 - (x / 4.8) ** 2) - 0.09;
-    positions.push(x, 0.05 + v * (top - 0.05), Math.sin(u * Math.PI * 10) * 0.065 * (0.5 + gather) + Math.sin(v * Math.PI) * 0.1);
+    positions.push(x, 0.012 + v * (top - 0.012), Math.sin(u * Math.PI * 8) * 0.068 * (0.4 + gather) * (1 - v * v) + Math.sin(v * Math.PI) * 0.1);
     uv.push(u * 2.2, v * 5);
   }
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -109,11 +109,14 @@ export function buildUyuniHotels(scene: THREE.Scene, textures: { wood: THREE.Tex
   let disposed = false;
   const wood = new THREE.MeshStandardMaterial({ map: textures.wood, color: 0xd9c3a4, roughness: 0.88 });
   const paleWood = new THREE.MeshStandardMaterial({ map: textures.wood, color: 0xe8d8bd, roughness: 0.9 });
+  const boards = wood.clone(), wall = paleWood.clone();
   const roofMaterial = new THREE.MeshStandardMaterial({ map: textures.cotton, bumpMap: textures.cotton, bumpScale: 0.025, color: 0xe4c99c, roughness: 1 });
   const textile = createShelterTextileMaterial(textures.cotton);
   const upholstery = new THREE.MeshStandardMaterial({ map: textures.cotton, color: 0xe8e1d1, bumpMap: textures.cotton, bumpScale: 0.002, roughness: 0.98 });
   const curtainMaterial = upholstery.clone(); curtainMaterial.side = THREE.DoubleSide; curtainMaterial.color.setHex(0xfff3da);
-  const woven = new THREE.MeshStandardMaterial({ map: textures.cotton, color: 0xbfa98d, roughness: 1 });
+  const woven = new THREE.MeshStandardMaterial({ map: textures.cotton, color: 0xffefd6, roughness: 1 });
+  const bronze = new THREE.MeshStandardMaterial({ color: 0xb6753c, roughness: .44, metalness: .32 });
+  const brass = new THREE.MeshBasicMaterial({ color: 0xffdaa0, toneMapped: false });
   const ceramic = new THREE.MeshStandardMaterial({ color: 0xd6c6ae, roughness: 0.85 });
   const foliage = new THREE.MeshStandardMaterial({ color: 0x76896f, roughness: 0.95 });
   const lamps = new THREE.MeshStandardMaterial({ color: 0xffedc8, map: textures.cotton, roughness: 0.9, emissive: 0xffc57b, emissiveIntensity: 0.25 });
@@ -142,7 +145,9 @@ export function buildUyuniHotels(scene: THREE.Scene, textures: { wood: THREE.Tex
   const backUV = back.getAttribute("uv"); for (let i = 0; i < backUV.count; i++) backUV.setXY(i, backUV.getX(i) / 1.8, backUV.getY(i) / 1.8);
   const curtain = gatheredCurtain();
   const ribPoints = Array.from({ length: 33 }, (_, i) => { const a = -Math.PI / 2 + i / 32 * Math.PI; return new THREE.Vector3(Math.sin(a) * 4.76, Math.cos(a) * 4.51, 0); });
-  const rib = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ribPoints), 32, 0.045, 5, false);
+  const rib = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ribPoints), 28, 0.065, 4, false);
+  const trim = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ribPoints), 36, .025, 4, false);
+  const round = new THREE.CylinderGeometry(1, 1, 1, 10);
   const ramp = new THREE.BufferGeometry();
   ramp.setAttribute("position", new THREE.Float32BufferAttribute([-1.3, 0, -11.5, 1.3, 0, -11.5, -1.3, 0.48, -8.5, 1.3, 0.48, -8.5], 3));
   ramp.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1.44, 0, 0, 1.67, 1.44, 1.67], 2));
@@ -153,16 +158,21 @@ export function buildUyuniHotels(scene: THREE.Scene, textures: { wood: THREE.Tex
     const mesh = (name: string, geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number) => {
       const object = new THREE.Mesh(geometry, material); object.name = name; object.position.set(x, y, z); group.add(object); return object;
     };
-    mesh(`uyuni-hotel-deck-${hotel.id}`, deck, wood, 0, hotel.floorY - 0.2, -1.8);
+    mesh(`uyuni-hotel-deck-${hotel.id}`, deck, boards, 0, hotel.floorY - 0.2, -1.8);
     mesh(`uyuni-hotel-roof-${hotel.id}`, roof, roofMaterial, 0, hotel.floorY, 0);
-    mesh(`uyuni-hotel-back-${hotel.id}`, back, paleWood, 0, hotel.floorY, 4.76);
-    mesh(`uyuni-hotel-ramp-${hotel.id}`, ramp, wood, 0, 0, 0);
+    mesh(`uyuni-hotel-back-${hotel.id}`, back, wall, 0, hotel.floorY, 4.76);
+    mesh(`uyuni-hotel-ramp-${hotel.id}`, ramp, boards, 0, 0, 0);
     const part = (name: string, geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, rx = 0, ry = 0, color?: number) =>
       add(name, geometry, material, { x: hotel.x + x, y, z: hotel.z + z, sx, sy, sz, rx, ry, color });
     for (let i = 0; i < 7; i++) {
       const z = -4.87 + i * 9.7 / 6, t = (z + 4.9) / 9.8;
       part("uyuni-hotel-arch-ribs", rib, paleWood, 0, hotel.floorY, z, 1, (4.55 + 0.25 * Math.sin(Math.PI * t)) / 4.55, 1);
     }
+    // Brass inlay follows the inner opening. The back arch grazes the panelled wall.
+    part("uyuni-hotel-cove", trim, brass, 0, hotel.floorY, -5.12, .953, .955, 1);
+    part("uyuni-hotel-cove", trim, brass, 0, hotel.floorY, 4.66, .965, .97, 1);
+    part("uyuni-hotel-cord", round, bronze, 0, 4.48, -.65, .015, 1.66, .015);
+    part("uyuni-hotel-light", sphere, brass, 0, 3.76, -.65, .18, .18, .18);
     // Short pilings retain an overwater silhouette without obscuring the mirror horizon.
     for (const x of [-4.6, 4.6]) for (const z of [-7.3, -1.4, 3.8]) part("uyuni-hotel-pilings", cylinder, wood, x, 0.12, z, 0.12, 0.44, 0.12);
     for (const side of [-1, 1]) {
@@ -170,7 +180,14 @@ export function buildUyuniHotels(scene: THREE.Scene, textures: { wood: THREE.Tex
       for (const z of [-7.9, -3.8, 0.4, 4.3]) part("uyuni-hotel-rail-posts", railBox, wood, side * 5.7, 0.8, z, 0.07, 0.64, 0.07);
       // Rotate the opposite curtain around Y, preserving outward geometry normals.
       part("uyuni-hotel-curtains", curtain, curtainMaterial, 0, hotel.floorY, -4.72, 1, 1, 1, 0, side < 0 ? Math.PI : 0);
-      part("uyuni-hotel-curtain-ties", sphere, woven, side * 4.02, 1.68, -4.65, 0.13, 0.07, 0.13);
+      part("uyuni-hotel-curtain-ties", round, bronze, side * 3.99, 1.68, -4.72, .305, .085, .21);
+      part("uyuni-hotel-inlay", railBox, brass, side * 3.29, .375, -8.506, 3.94, .034, .016);
+      part("uyuni-hotel-inlay", railBox, brass, side * 5.805, .375, -1.8, .016, .034, 12.25);
+      part("uyuni-hotel-inlay", railBox, brass, side * 1.255, .25, -10, .024, .018, 3.03, -Math.atan(.16));
+      for (const z of [-7.9, -3.8, .4, 4.3]) {
+        part("uyuni-hotel-beacons", round, brass, side * 5.7, 1.28, z, .092, .25, .092);
+        part("uyuni-hotel-caps", round, bronze, side * 5.7, 1.425, z, .122, .05, .122);
+      }
       const bx = side * 1.5;
       part("uyuni-hotel-bed-bases", box, paleWood, bx, 0.6, 2.45, 2.1, 0.24, 2.7);
       part("uyuni-hotel-mattresses", box, upholstery, bx, 0.89, 2.45, 2.04, 0.34, 2.6);
@@ -215,6 +232,7 @@ export function buildUyuniHotels(scene: THREE.Scene, textures: { wood: THREE.Tex
     if (disposed) return;
     const night = THREE.MathUtils.clamp(d.stars, 0, 1);
     lamps.emissiveIntensity = 0.12 + night * 0.78;
+    brass.color.setHex(0xffda9b).multiplyScalar(.8 + night * .53);
     glow.opacity = 0.04 + night * 0.24;
   }, dispose() {
     if (disposed) return;

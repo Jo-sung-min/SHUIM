@@ -48,9 +48,10 @@ export interface UyuniBunkerOptions { renderer?: THREE.WebGLRenderer; mobile?: b
 const CREAM = 0xf1e6d2, OATMEAL = 0xdccbb0, CAMEL = 0xb98a58, RUST = 0xa5502b, CHOCOLATE = 0x7a5a44, MUSTARD = 0xc9983a, FOREST = 0x56603f, WALNUT = 0xa27a5a, HONEY = 0xf2c595;
 const IRON = 0x1d1815, ENAMEL = 0x9db3ad, SOIL = 0x3a2a1e;
 type Tint = readonly [number, number, number];
-const LAMP_TINT: Tint = [1, .69, .4], FIRE_TINT: Tint = [1, .54, .22], WATER_TINT: Tint = [.56, .8, 1], SEAT_TOP = .52;
+const LAMP_TINT: Tint = [1, .61, .29], FIRE_TINT: Tint = [1, .48, .19], WATER_TINT: Tint = [.39, .86, .97], SEAT_TOP = .52;
 const HALL = BUNKER_HALL, LAKE = BUNKER_LAGOON, SPRING = BUNKER_SPRING_LOCAL, UP = BUNKER_TERRACE.height;
-const DAYLIT: Tint = [1, .9, .76], ROSY: Tint = [1, .76, .8];
+const MOON_Y = 2.38, MOON_Z = hallPoint(BUNKER_TERRACE.edge - .003, 0).z;
+const MOONLIGHT: Tint = [.56, .72, 1], ROSY: Tint = [1, .65, .71];
 /** The fire burns in a surround on the west wall; this is the middle of its flames. */
 const HEARTH_IN = hallInward(BUNKER_HEARTH_ANGLE), HEARTH = { x: BUNKER_HEARTH_LOCAL.x + HEARTH_IN.x * .32, z: BUNKER_HEARTH_LOCAL.z + HEARTH_IN.z * .32 };
 const BED_IN = hallInward(BUNKER_DAYBED_ANGLE), BED_WALL = hallPoint(1, BUNKER_DAYBED_ANGLE);
@@ -62,16 +63,16 @@ const sconce = (angle: number) => { const at = hallPoint(.94, angle); return [at
  */
 const ROOM_LIGHTS: readonly (readonly [number, number, number, number, Tint])[] = [
   [HEARTH.x + HEARTH_IN.x, 1.0, HEARTH.z + HEARTH_IN.z, 10, FIRE_TINT],
-  [0, 11.2, HALL.cz, 170, DAYLIT],
-  [LAKE.x, 8.0, LAKE.z, 34, LAMP_TINT],
+  [0, 11.2, HALL.cz, 122, MOONLIGHT],
+  [LAKE.x, 8.0, LAKE.z, 28, WATER_TINT],
   [LAKE.x, .4, LAKE.z, 8, WATER_TINT],
-  [BUNKER_PAVILION_LOCAL.x, UP + 2.6, BUNKER_PAVILION_LOCAL.z, 22, LAMP_TINT],
-  [0, 3.4, .25, 12, LAMP_TINT],
-  [-5.3, 1.34, -3.85, 3.4, LAMP_TINT],
-  [5.3, 1.34, 3.85, 3.4, LAMP_TINT],
-  [SPRING.x, 1.0, SPRING.z - 1.2, 7, WATER_TINT],
-  [...stairLamp(-1), 10, LAMP_TINT],
-  [...stairLamp(1), 10, LAMP_TINT],
+  [BUNKER_PAVILION_LOCAL.x, UP + 2.6, BUNKER_PAVILION_LOCAL.z, 25, LAMP_TINT],
+  [0, 2.5, .25, 10, LAMP_TINT],
+  [-5.3, 1.34, -3.85, 5.6, LAMP_TINT],
+  [5.3, 1.34, 3.85, 5.6, LAMP_TINT],
+  [SPRING.x, 2.3, SPRING.z - 1.0, 9, [1, .75, .45]],
+  [...stairLamp(-1), 14, LAMP_TINT],
+  [...stairLamp(1), 14, LAMP_TINT],
   [BED_WALL.x + BED_IN.x * .7 + BED_IN.z * 2.1, 1.0, BED_WALL.z + BED_IN.z * .7 - BED_IN.x * 2.1, 4, [1, .88, .72]],
   [0, 3.6, -7.3, 9, LAMP_TINT],
   [BUNKER_TREES_LOCAL[0].x, 1.4, BUNKER_TREES_LOCAL[0].z, 5, ROSY],
@@ -80,9 +81,9 @@ const ROOM_LIGHTS: readonly (readonly [number, number, number, number, Tint])[] 
   [BUNKER_TREES_LOCAL[3].x, UP + 1.6, BUNKER_TREES_LOCAL[3].z, 6, LAMP_TINT],
   [...sconce(-2.75), 9, LAMP_TINT],
   [...sconce(2.75), 9, LAMP_TINT],
-  [0, 9.4, 22.5, 30, DAYLIT],
-  [-10.5, 8.6, 6, 30, DAYLIT],
-  [10.5, 8.6, 6, 30, DAYLIT],
+  [0, 9.4, 22.5, 22, MOONLIGHT],
+  [-10.5, 8.6, 6, 24, MOONLIGHT],
+  [10.5, 8.6, 6, 24, MOONLIGHT],
 ];
 const LIGHT_COUNT = ROOM_LIGHTS.length;
 
@@ -120,7 +121,7 @@ for (int i = ${pixel}; i < ${LIGHT_COUNT}; i++) {
   roomLit += uRoomTint[i] * (uRoomLight[i].w * (i == 0 ? uRoomFire : 1.0) / d2) * ${leafy ? LEAF_WRAP : WRAP};
 }
 // Light that has bounced around pale stone: soft and even, a little warmer by the fire and a breath of green by the water.
-vec3 roomFill = mix(vec3(0.36, 0.3, 0.24), vec3(0.3, 0.27, 0.24), roomNormal.y * 0.5 + 0.5) * (0.9 + 0.35 * exp(-distance(vRoomLocal.xz, ${point(HEARTH.x, HEARTH.z)}) * 0.2) * uRoomFire);
+vec3 roomFill = mix(vec3(0.28, 0.20, 0.17), vec3(0.17, 0.19, 0.26), roomNormal.y * 0.5 + 0.5) * (0.9 + 0.35 * exp(-distance(vRoomLocal.xz, ${point(HEARTH.x, HEARTH.z)}) * 0.2) * uRoomFire);
 roomFill += vec3(0.01, 0.035, 0.06) * exp(-distance(vRoomLocal.xz, ${point(LAKE.x, LAKE.z)}) * 0.14);
 // The room is an oval under a flat glass roof. A surface ignores the wall or floor it lies on.
 float roomRadius = length(vec2(vRoomLocal.x / ${HALL.a.toFixed(1)}, (vRoomLocal.z - ${HALL.cz.toFixed(1)}) / ${HALL.b.toFixed(1)}));
@@ -177,7 +178,8 @@ const HALO_FRAG = `
 varying vec2 vHalo;
 varying vec3 vTint;
 void main() {
-  float glow = pow(max(1.0 - dot(vHalo, vHalo), 0.0), 2.4);
+  float falloff = max(1.0 - dot(vHalo, vHalo), 0.0);
+  float glow = falloff * falloff * (0.63 + 0.76 * pow(falloff, 6.0));
   gl_FragColor = vec4(vTint * glow, 1.0);
 }`;
 /**
@@ -225,11 +227,11 @@ void main() {
   float breakup = smoothstep(0.15, 1.8, fallen) * 0.5;
   float body = smoothstep(breakup + 0.05, breakup + 0.22, strands);
   float lip = 1.0 - smoothstep(0.0, 0.22, fallen);
-  vec3 sheet = mix(vec3(0.62, 0.82, 0.97), vec3(0.9, 0.97, 1.0), strands) + sheen * 0.45;
+  vec3 sheet = mix(vec3(0.36, 0.68, 0.78), vec3(0.87, 0.98, 1.0), strands) + sheen * 0.45;
   sheet = mix(sheet, vec3(0.97, 0.99, 1.0), clamp(max(lip * 0.55, vKind.b * 0.9), 0.0, 1.0));
   float fray = (strands - 0.5) * 0.12;
   float rim = smoothstep(0.0, 0.12, vFlow.y + fray) * smoothstep(0.0, 0.12, 1.0 - vFlow.y + fray);
-  float clear = rim * mix(0.3, 0.9, max(body, vKind.b)) * mix(1.0, 0.75, breakup);
+  float clear = rim * mix(0.2, 0.77, max(body, vKind.b)) * mix(1.0, 0.74, breakup);
   gl_FragColor = vec4(mix(level, sheet, vKind.g), mix(1.0, clear, vKind.g));
 }`;
 /**
@@ -283,16 +285,22 @@ function contactTexture(): THREE.DataTexture {
   texture.magFilter = texture.minFilter = THREE.LinearFilter; texture.needsUpdate = true; return texture;
 }
 
-/** Slow, low-contrast wool mottling: enough to read as a thick rug, too gentle to shimmer at a distance. */
+/** One woven border per rug, with yarn-scale relief using its own repeating coordinates. */
 function rugTexture(size: number): THREE.DataTexture {
-  const data = new Uint8Array(size * size * 4), turn = Math.PI * 2;
+  const data = new Uint8Array(size * size * 4);
+  const flax = [237, 221, 191], indigo = [63, 91, 107], bronze = [201, 144, 79], sky = [161, 189, 187];
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const u = x / size, v = y / size, index = (y * size + x) * 4;
-    const wool = Math.sin(u * turn * 3 + Math.sin(v * turn * 2) * 2) * Math.sin(v * turn * 4 + Math.sin(u * turn) * 2) * 6 + Math.sin((u + v) * turn * 11 + Math.sin(u * turn * 5)) * 2.5;
-    data[index] = 238 + wool; data[index + 1] = 226 + wool; data[index + 2] = 205 + wool; data[index + 3] = 255;
+    const u = (x + .5) / size, v = (y + .5) / size, index = (y * size + x) * 4;
+    const across = Math.min(u, 1 - u) * 21, along = Math.min(v, 1 - v) * 13, edge = Math.min(across, along);
+    const diamond = Math.abs(Math.max(across, along) % 1 - .5) + Math.abs(edge - .75);
+    const yarn = edge < .16 || Math.abs(edge - 1.31) < .055 ? bronze :
+      edge < .36 || edge > 1.13 ? flax : diamond < .13 ? bronze : diamond < .29 ? flax : diamond < .39 ? sky : indigo;
+    const wool = Math.sin(x * .53 + Math.sin(y * .32)) * Math.sin(y * .85) * 8 + Math.sin((x + y) * 2.1) * 4;
+    for (let i = 0; i < 3; i++) data[index + i] = yarn[i] + wool;
+    data[index + 3] = 255;
   }
   const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  texture.name = "uyuni-bunker-rug-weave"; texture.colorSpace = THREE.SRGBColorSpace; texture.wrapS = texture.wrapT = THREE.RepeatWrapping; texture.anisotropy = 8;
+  texture.name = "uyuni-bunker-rug-weave"; texture.colorSpace = THREE.SRGBColorSpace; texture.channel = 1; texture.anisotropy = 8;
   texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearMipmapLinearFilter; texture.generateMipmaps = true; texture.needsUpdate = true; return texture;
 }
 
@@ -445,8 +453,12 @@ void main() {
   float grazing = pow(1.0 - max(dot(n, v), 0.0), 5.0);
   vec3 halfLight = normalize(v + normalize(vec3(0.1, 1.0, 0.2)));
   float glint = pow(max(dot(n, halfLight), 0.0), 180.0) * 0.38;
-  vec3 body = mix(vec3(0.64, 0.86, 0.98), vec3(0.06, 0.32, 0.62), smoothstep(0.0, 1.0, vDepth));
+  vec3 body = mix(vec3(0.52, 0.88, 0.91), vec3(0.05, 0.37, 0.46), smoothstep(0.0, 1.0, vDepth));
   body *= 0.97 + 0.03 * uRoomFire + 0.025 * sin(p.x * 2.1 + p.y * 1.3 - uTime * 0.7);
+  // Trace the fountain moon in the ripples, without a second camera or a reflection buffer.
+  vec3 moon = normalize(vec3(-p.x, ${(MOON_Y - LAKE.level).toFixed(3)}, ${MOON_Z.toFixed(3)} - p.y));
+  float gleam = max(dot(reflect(-v, n), moon), 0.0);
+  body += vec3(1.0, 0.68, 0.27) * (0.22 * pow(gleam, 38.0) + 0.95 * pow(gleam, 250.0));
   gl_FragColor = vec4(body + vec3(1.0, 0.93, 0.8) * glint, clamp(mix(0.18, 0.56, smoothstep(0.0, 1.0, vDepth)) + grazing * 0.12, 0.0, 0.72));
 }`;
 const MARBLE_FRAG = `
@@ -570,7 +582,7 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
   // Light through moving water, drawn on whatever lies below the lake's surface.
   const CAUSTIC = `
   {
-    float under = smoothstep(${LAKE.level.toFixed(2)}, ${(LAKE.level - .15).toFixed(2)}, vRoomLocal.y);
+    float under = 1.0 - smoothstep(${(LAKE.level - .15).toFixed(2)}, ${LAKE.level.toFixed(2)}, vRoomLocal.y);
     vec2 c = vRoomLocal.xz * 2.4;
     float w = sin(c.x + uRoomSway * 1.3 + sin(c.y * 1.7 + uRoomSway)) + sin(c.y * 1.3 - uRoomSway * 1.1 + sin(c.x * 1.9 - uRoomSway * 0.7));
     reflectedLight.directDiffuse += material.diffuseColor * vec3(0.86, 0.95, 1.0) * pow(1.0 - abs(w) * 0.5, 6.0) * under * 0.55;
@@ -608,6 +620,26 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
   geometries.add(hatchWood); geometries.add(hatchFrame); geometries.add(handle);
   const hatchOak = new THREE.MeshStandardMaterial({ map: textures.wood, color: 0xc5a77f, roughness: .88 }), hatchWalnut = new THREE.MeshStandardMaterial({ map: textures.wood, color: 0x705542, roughness: .88 }), hatchBrass = new THREE.MeshStandardMaterial({ color: 0xb69b65, metalness: .65, roughness: .48 });
   hatchOak.name = "uyuni-bunker-hatch-oak"; hatchWalnut.name = "uyuni-bunker-hatch-walnut"; hatchBrass.name = "uyuni-bunker-hatch-brass";
+  // A flush brass compass picks out the entrance in low light. The ring pull is
+  // still the highest point, so the hatch remains walkable from every side.
+  hatchBrass.emissive.setHex(0xffbc6b);
+  hatchBrass.emissiveIntensity = .42;
+  hatchOak.onBeforeCompile = shader => {
+    shader.vertexShader = "varying vec2 hatchPoint;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\nhatchPoint = position.xz;");
+    shader.fragmentShader = "varying vec2 hatchPoint;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `
+      vec2 q = abs(hatchPoint);
+      float edge = min(.65 - q.x, .7 - q.y);
+      float r = length(q);
+      float aa = max(.002, fwidth(r) * .65);
+      float ring = 1. - smoothstep(.006, .006 + aa, min(abs(r - .22), abs(edge - .06)));
+      float ray = min(q.x, q.y) * 4.8 + max(q.x, q.y);
+      float star = (1. - smoothstep(.34, .34 + aa, ray)) * smoothstep(.11, .12, r);
+      outgoingLight += diffuseColor.rgb * vec3(.52,.27,.12);
+      outgoingLight += vec3(.82,.45,.14) * max(ring, star);
+      #include <opaque_fragment>
+    `);
+  };
   materials.add(hatchOak); materials.add(hatchWalnut); materials.add(hatchBrass);
   const hatches: THREE.Group[] = [];
   for (const bunker of UYUNI_BUNKERS) {
@@ -733,7 +765,7 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
     willow.color.setRGB(.86, 1, .8); willow.visible = false;
     const painted = indoor("painted-goods", { vertexColors: true, roughness: .7 }, { gloss: true });
     const foliage = indoor("garden-leaves", { vertexColors: true, roughness: .78, side: THREE.DoubleSide }, { leafy: true });
-    const brass = indoor("brushed-brass", { color: 0xc79a55, metalness: .4, roughness: .38 }, { gloss: true });
+    const brass = indoor("brushed-brass", { color: 0xe0af6d, emissive: 0xb57532, emissiveIntensity: .2, metalness: .42, roughness: .33 }, { gloss: true });
     const stoneMaterial = indoor("board-stones", { roughness: .26 }, { gloss: true });
     const goldfishMaterial = indoor("goldfish", { vertexColors: true, roughness: .3, side: THREE.DoubleSide }, { gloss: true, fishy: true });
     const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false });
@@ -752,9 +784,11 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
     const pot = new THREE.LatheGeometry([[0, 0], [.43, 0], [.56, .1], [.62, .58], [.58, .75], [.52, .77], [.5, .65]].map(([x, y]) => new THREE.Vector2(x, y)), pick(22, 12));
     const vase = new THREE.LatheGeometry([[0, 0], [.14, 0], [.23, .16], [.19, .34], [.08, .46], [.07, .5], [.055, .5], [.055, .44]].map(([x, y]) => new THREE.Vector2(x, y)), pick(18, 10));
     const cup = new THREE.LatheGeometry([[0, 0], [.06, 0], [.085, .10], [.08, .13], [.066, .13], [.06, .03], [0, .03]].map(([x, y]) => new THREE.Vector2(x, y)), pick(14, 8));
-    const shade = new THREE.LatheGeometry([[.74, -.3], [.58, .3], [.56, .3], [.72, -.3]].map(([x, y]) => new THREE.Vector2(x, y)), pick(30, 14));
+    const shade = new THREE.LatheGeometry([[.74, -.3], [.66, 0], [.58, .3], [.56, .3], [.72, -.3]].map(([x, y]) => new THREE.Vector2(x, y)), pick(40, 20));
     shade.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: shade.getAttribute("position").count }, (_, i) => {
-      const edge = Math.abs(shade.getAttribute("position").getY(i)) / .3, value = .72 + .28 * edge * edge; return [value, value * (.92 + .08 * edge), value * (.84 + .16 * edge)];
+      const edge = Math.abs(shade.getAttribute("position").getY(i)) / .3, fold = Math.floor(i / 5) % 2;
+      const value = 1 - .2 * edge - .16 * fold;
+      return [value, value * (1 - .22 * edge), value * (1 - .44 * edge)];
     }).flat(), 3));
     const lampBase = new THREE.LatheGeometry([[0, 0], [.2, 0], [.22, .05], [.12, .12], [.25, .34], [.2, .5], [.05, .62], [.03, .72]].map(([x, y]) => new THREE.Vector2(x, y)), pick(20, 10));
     const ring = new THREE.TorusGeometry(1, .035, pick(6, 4), pick(32, 16)), torus = new THREE.TorusGeometry(.09, .014, 5, pick(16, 10));
@@ -774,6 +808,14 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
     /** Puts a copy of `geometry` into the room through `matrix`. A shape that already carries its own texture coordinates can keep them. */
     const placeAt = (material: THREE.Material, geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, color = 0xffffff, keepUv = false) => {
       const piece = geometry.clone();
+      if (material === rug) {
+        // Fit before rotating. The round hearth mat uses just the unbordered field of the textile.
+        const p = piece.getAttribute("position"), uv = new THREE.BufferAttribute(new Float32Array(p.count * 2), 2);
+        const bounds = new THREE.Box3().setFromBufferAttribute(p as THREE.BufferAttribute).getSize(new THREE.Vector3());
+        const scale = geometry === cylinder ? .73 : 1;
+        for (let i = 0; i < p.count; i++) uv.setXY(i, .5 + p.getX(i) * scale / bounds.x, .5 + p.getZ(i) * scale / bounds.z);
+        piece.setAttribute("uv1", uv);
+      }
       piece.applyMatrix4(matrix);
       if (!keepUv && (material === floor || material === oak || material === concrete || material === stone || material === basin)) {
         const position = piece.getAttribute("position"), normal = piece.getAttribute("normal"), uv = piece.getAttribute("uv");
@@ -852,8 +894,12 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
     };
     /** A shaded lamp: the glowing shade and the soft bloom around it. */
     const lampshade = (x: number, y: number, z: number, scale: number, bloom: number) => {
-      place(glow, shade, x, y, z, scale, scale, scale, 0, 0, 0, 0xffc98a);
-      halo(x, y, z, bloom, .3, .16, .05);
+      place(glow, shade, x, y, z, scale, scale, scale, 0, 0, 0, 0xffdfa5);
+      for (const dy of [-.3, .3]) {
+        const radius = (dy < 0 ? .74 : .58) * scale;
+        place(brass, ring, x, y + dy * scale, z, radius, radius, radius, Math.PI / 2);
+      }
+      halo(x, y, z, bloom, .42, .21, .06);
     };
     const GREENS = [0x5f7a3a, 0x6f8f45, 0x4f6b35, 0x86a352, 0x3f5f33, 0x7a9a4a];
     /** One leaf growing from a point, leaning away from upright towards `yaw`. Its tip moves in the air; its stalk does not. */
@@ -985,8 +1031,9 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
     };
     const lantern = (x: number, y: number, z: number, scale = 1) => {
       for (const dy of [-.2, .2]) place(oak, box, x, y + dy * scale, z, .2 * scale, .03 * scale, .2 * scale, 0, 0, 0, WALNUT);
-      place(glow, box, x, y, z, .15 * scale, .36 * scale, .15 * scale, 0, 0, 0, 0xffdca0);
-      halo(x, y, z, 1.5 * scale, .3, .17, .06);
+      for (const dx of [-.08, .08]) for (const dz of [-.08, .08]) place(brass, box, x + dx * scale, y, z + dz * scale, .016 * scale, .39 * scale, .016 * scale);
+      place(glow, box, x, y, z, .15 * scale, .38 * scale, .15 * scale, 0, 0, 0, 0xffdc9a);
+      halo(x, y, z, 1.65 * scale, .4, .19, .055);
     };
     /** A rail of marble posts under a timber handrail along a path of points: level, climbing a stair, or round a curve. */
     const railing = (path: readonly (readonly [number, number, number])[], every = 1.25) => {
@@ -999,17 +1046,34 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
           rod(brass, px, py + .5, pz, x, y + .5, z, .014);
           since += Math.hypot(x - px, z - pz);
         }
-        if (since >= every || i === path.length - 1) { place(floor, box, x, y + .45, z, .12, .9, .12, 0, 0, 0, CREAMY); since = 0; }
+        if (since >= every || i === path.length - 1) {
+          place(floor, box, x, y + .45, z, .12, .9, .12, 0, 0, 0, CREAMY);
+          place(brass, box, x, y + .77, z, .14, .035, .14);
+          place(glow, box, x, y + .84, z, .126, .11, .126, 0, 0, 0, 0xffce85);
+          halo(x, y + .84, z, .87, .22, .11, .025);
+          since = 0;
+        }
       }
     };
-    /** An arched niche of lit alabaster in a timber frame: the hall has no windows, and these stand in for them. */
+    /** Arched glass inlays fitted below the cornice. Their colours are baked into the existing lamp batch. */
     const niche = (x: number, y: number, z: number, ry: number) => {
       const sx = Math.sin(ry), sz = Math.cos(ry);
-      place(glow, plane, x + sx * .03, y, z + sz * .03, 1.3, 2.6, 1, 0, ry, 0, 0xffe6bd);
-      place(glow, cylinder, x + sx * .03, y + 1.3, z + sz * .03, .65, .02, .65, Math.PI / 2, ry, 0, 0xffe6bd);
-      for (const side of [-1, 1]) place(oak, box, x + sz * side * .7, y, z - sx * side * .7, .1, 2.7, .1, 0, ry, 0, WALNUT);
-      place(oak, box, x, y - 1.34, z, 1.6, .1, .14, 0, ry, 0, WALNUT);
-      halo(x + sx * .4, y + .3, z + sz * .4, 3.6, .2, .15, .09);
+      const glass = once("dusk-glass", () => {
+        const panel = new THREE.PlaneGeometry(1.3, 1.9, 1, 5);
+        const bands = [0x253559, 0x485780, 0x977a96, 0xffcb90, 0x759faa, 0x305672];
+        panel.setAttribute("color", new THREE.Float32BufferAttribute(bands.flatMap(color => {
+          const rgb = new THREE.Color(color).toArray(); return [...rgb, ...rgb];
+        }), 3));
+        return panel;
+      });
+      place(glow, glass, x, y, z, 1, 1, 1, 0, ry);
+      place(glow, once("crown", () => new THREE.CircleGeometry(.65, 16, 0, Math.PI)), x, y + .95, z, 1, 1, 1, 0, ry, 0, 0x253559);
+      place(brass, once("arch", () => new THREE.TorusGeometry(.66, .05, 4, 16, Math.PI)), x, y + .95, z, 1, 1, 1, 0, ry);
+      for (const side of [-1, 1]) place(oak, box, x + sz * side * .68, y, z - sx * side * .68, .1, 1.97, .1, 0, ry, 0, WALNUT);
+      place(oak, box, x, y - .98, z, 1.58, .1, .19, 0, ry, 0, WALNUT);
+      place(brass, ring, x + sx * .02, y + .74, z + sz * .02, .45, .45, .45, 0, ry);
+      for (const [w, h] of [[.065, .36], [.25, .067]]) place(glow, bulb, x + sx * .04, y + .74, z + sz * .04, w, h, .016, 0, ry, 0, 0xffedb5);
+      halo(x + sx * .18, y + .74, z + sz * .18, 1.55, .21, .12, .04);
     };
     /** A boulder: a ball knocked out of round. Three shapes turned and squashed differently are enough that no two look alike. */
     const boulder = (material: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, seed: number, color: number) => {
@@ -1094,7 +1158,7 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
     };
 
     const build: (() => void)[] = [];
-    build.push(() => { const weave = rugTexture(128); ownTextures.add(weave); rug.map = weave; });
+    build.push(() => { const weave = rugTexture(256); ownTextures.add(weave); rug.map = weave; });
     build.push(() => { const skim = plasterTexture(128); ownTextures.add(skim); concrete.map = skim; });
     build.push(() => {
       if (options.renderer) { marble = bakeDrawn(options.renderer, pick(1024, 512), MARBLE_FRAG, "white-marble", true); floor.map = marble.texture; }
@@ -1182,7 +1246,9 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
         place(floor, box, p.x, (base + H.wall) / 2, p.z, .46, H.wall - base, .1, 0, frame.yaw, 0, CREAMY);
         for (const [y, w, d] of [[base + .12, .6, .18], [H.wall - .2, .66, .22]] as const) { const q = frame.p(0, d / 2); place(floor, box, q.x, y, q.z, w, .24, d, 0, frame.yaw, 0, CREAMY); }
         const mid = a + Math.PI / 20;
-        if (k % 2 === 0) { const nf = wallFrame(mid), q = nf.p(0, .01); niche(q.x, 6.3, q.z, nf.yaw); }
+        if (k % 2 === 0 && Math.cos(mid) < Math.cos(T.top)) {
+          const nf = wallFrame(mid), q = nf.p(0, .15); niche(q.x, 5.96, q.z, nf.yaw);
+        }
       }
       // A cornice of stepped marble at the top of the wall, where the dome springs.
       const profile: readonly (readonly [number, number])[] = [[0, H.wall - .4], [.08, H.wall - .32], [.12, H.wall - .05], [.24, H.wall + .02], [0, H.wall + .08]];
@@ -1302,8 +1368,26 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
         }
       }
       // The wall fountain: a sheet of water over a dark stone panel, falling from the terrace edge into a marble basin.
-      const panel = grid(10, 6, (i, j) => { const a = -.2 + .4 * i / 10; return at3(T.edge - .002, a, .5 + (UP - .5) * j / 6); }, inwards);
-      surface(painted, panel, 0x37403c);
+      const panel = grid(16, 6, (i, j) => { const a = -.2 + .4 * i / 16; return at3(T.edge - .002, a, .5 + (UP - .5) * j / 6); }, inwards);
+      surface(painted, panel, 0x173847);
+      // The luminous disc and its fine brass orbits follow the bowed wall, just behind the falling sheet.
+      const moon = new THREE.CircleGeometry(.84, 40), colours = [1, .98, .86];
+      for (let i = 1; i < moon.getAttribute("position").count; i++) colours.push(1, .65, .28);
+      moon.setAttribute("color", new THREE.Float32BufferAttribute(colours, 3));
+      for (const shape of [moon, new THREE.RingGeometry(.93, .97, 48), new THREE.RingGeometry(1.19, 1.21, 48)]) {
+        const p = shape.getAttribute("position");
+        for (let i = 0; i < p.count; i++) {
+          const angle = Math.asin(p.getX(i) / ((T.edge - .003) * H.a));
+          p.setZ(i, MOON_Z - hallPoint(T.edge - .003, angle).z);
+        }
+        place(shape === moon ? glow : brass, shape, 0, MOON_Y, MOON_Z, 1, 1, 1, 0, Math.PI);
+        shape.dispose();
+      }
+      for (let i = 0; i < 16; i++) {
+        const a = i * TAU / 16, radius = i % 4 ? .045 : .11;
+        place(glow, bulb, 1.06 * Math.sin(a), MOON_Y + 1.06 * Math.cos(a), MOON_Z - .095, .025, radius, .018, 0, 0, -a, 0xffda92);
+      }
+      halo(0, MOON_Y, MOON_Z - .34, 4.25, .32, .16, .04);
       // A marble basin open at the top, filled to a hand below its rim.
       const front = F.z - F.halfZ + .06, surfaceY = F.rim - .1;
       slab(floor, F.x, F.rim / 2, front, F.halfX * 2, F.rim, .12, CREAMY);
@@ -1352,7 +1436,11 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
         for (let i = 0; i <= columns; i++) { const t = .12 + .88 * i / columns, a = side * angleOf(t), p = off(T.stair, a, -.04); path.push([p.x, UP * stairClimb(t) + .16, p.z]); }
         railing(path, 1.1);
         const newel = off(T.stair, side * angleOf(.12), -.04); place(floor, box, newel.x, UP * stairClimb(.12) + .7, newel.z, .2, 1.1, .2, 0, 0, 0, CREAMY); lantern(newel.x, UP * stairClimb(.12) + 1.4, newel.z, .9);
-        // Greenery up the wall beside the climb, and a lantern hung over its middle.
+        // A pair of high paper lanterns mark the bend in the stairs from across the water.
+        const [lx, ly, lz] = stairLamp(side);
+        const rail = off(T.stair, side * 1.45, -.04), railY = UP * stairClimb((T.foot - 1.45) / (T.foot - T.top)) + 1.1;
+        rod(brass, rail.x, railY, rail.z, lx, ly - .31, lz, .04);
+        lantern(lx, ly, lz, 1.5);
         // Beside the climb the wall is left pale, with ivy and flowers scattered over it and willow let down from above.
         const climbAt = (a: number) => UP * stairClimb((T.foot - Math.abs(a)) / (T.foot - T.top));
         livingWall(1, side * (T.foot - .02), side * (T.top + .02), a => climbAt(a) + 1.3, a => climbAt(a) + 2.9, side < 0 ? ROSE : HYDRANGEA, side + 20, pick(6, 3), false);
@@ -1414,7 +1502,7 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
       }
     });
 
-    // The lounge: a deep white rug, two sofas facing each other over a slab table, and three lanterns hung low over it.
+    // The lounge: a woven rug and two sofas facing each other across a candlelit oak slab.
     build.push(() => soft(rug, 0, .05, .1, 12.9, .1, 7.5, { radius: .04, seg: 10, tile: 1 / .5 }, 0xf6f0e6));
     const BACK_LEAN = .17;
     for (const side of [-1, 1]) {
@@ -1437,11 +1525,11 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
       build.push(() => {
         // Loose cushions gather at the ends and between places, never where someone sits, and lie against the back cushions.
         const foot = (z: number) => ({ x: side * cushionFront(.55), y: .55, z }), inward = { x: -side, z: 0 };
-        pillow(knit, foot(0), inward, lean, side * 2.24, .54, 1.1, side < 0 ? RUST : FOREST, .08);
+        pillow(knit, foot(0), inward, lean, side * 2.24, .54, 1.1, side < 0 ? 0x416f79 : 0xcc7658, .08);
         pillow(boucle, foot(0), inward, lean, side * 2.12, .44, 2.4, CAMEL, -.1, .21);
-        pillow(knit, foot(0), inward, lean, -side * 2.24, .52, 3.1, side < 0 ? MUSTARD : RUST, -.06);
+        pillow(knit, foot(0), inward, lean, -side * 2.24, .52, 3.1, side < 0 ? MUSTARD : 0x416f79, -.06);
         pillow(boucle, foot(0), inward, lean, -side * 2.12, .42, 4.7, CREAM, .1, .21);
-        pillow(boucle, foot(0), inward, lean, side * .9, .44, 5.2, CHOCOLATE, .05);
+        pillow(boucle, foot(0), inward, lean, side * .9, .44, 5.2, 0x85aaa7, .05);
         // A chunky throw over one arm of each sofa.
         const armZ = 2.78 * side, path = [[4.35, .3], [4.39, .82], [4.72, 1.0], [5.45, 1.03], [6.18, 1.0], [6.5, .82], [6.54, .42]].map(([x, y]) => new THREE.Vector3(side * x, y, 0));
         place(knit, once(`throw${side}`, () => drapeGeometry(path, .64, { across: new THREE.Vector3(0, 0, 1), folds: 3, depth: .016, seed: side + 2, columns: pick(16, 8), rows: pick(28, 14), tile: KNIT_TILE })), 0, 0, armZ, 1, 1, 1, 0, 0, 0, side < 0 ? 0xcf8f58 : 0xd8c29c);
@@ -1466,7 +1554,7 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
         place(shadow, plane, x, .112, z, 1.7, 1.7, 1, -Math.PI / 2);
         for (const a of [.8, 2.4, 3.9, 5.5]) wood(x + Math.sin(a) * .3, .27, z + Math.cos(a) * .3, .06, .54, .06, CHOCOLATE, .02);
         wood(x, .58, z, .98, .07, .98, 0xe6b27c, .03);
-        place(painted, lampBase, x, .615, z, .78, .8, .78, 0, 0, 0, 0xb5754a);
+        place(painted, lampBase, x, .615, z, .78, .8, .78, 0, 0, 0, 0x457578);
         lampshade(x, 1.34, z, .52, 1.9);
       }
     });
@@ -1561,6 +1649,7 @@ export function buildUyuniBunkers(parent: THREE.Object3D, textures: { wood: THRE
         wood(side * 2.72, y + .86, pz, .1, .7, 2.6, 0xd9a676, .03);
         const lean = .2, foot = { x: side * (2.67 - .5 * Math.sin(lean)), y: y + .66, z: pz };
         for (let i = 0; i < 3; i++) pillow(i % 2 ? knit : boucle, foot, { x: -side, z: 0 }, lean, side * (-.85 + i * .85), .48, i + 7 + side, [0xcdb4e6, 0xfbf6ee, 0xf2a9c0][i], (i - 1) * .07);
+        rod(brass, side * 3.2, y + 3.2, pz, side * 3.2, y + 2.66, pz, .015);
         lantern(side * 3.2, y + 2.4, pz, 1.2);
       }
       wood(0, y + .4, pz, 1.3, .08, 1.3, 0xe6b27c, .04); for (const dx of [-.5, .5]) for (const dz of [-.5, .5]) wood(dx, y + .19, pz + dz, .1, .36, .1, CHOCOLATE, .02);

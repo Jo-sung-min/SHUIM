@@ -129,6 +129,48 @@
       "contentType": "image/webp"
     },
     {
+      "key": "beach/models/luna-arch-mobile-v1.glb",
+      "bytes": 205004,
+      "sha256": "cf123ef85182efa5e5363ab2fe85b675ac99012f71e531c7e6f0728c5e3573ef",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "beach/models/luna-bed-mobile-v1.glb",
+      "bytes": 192472,
+      "sha256": "72a1dc2dc8082e3456e86b9d3a4e70752270498130fc3f8939dc923146a12c29",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "beach/models/luna-chaise-mobile-v1.glb",
+      "bytes": 110588,
+      "sha256": "18b6e9575a0082084df875500e4087f7533d7a49731ea8f9106cbde5e4b6ace6",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "beach/models/luna-lantern-mobile-v1.glb",
+      "bytes": 121900,
+      "sha256": "da6a26c7a4c578d8df05d073977866f0c4873afe35386ffaf158bc040dc050a4",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "beach/models/luna-pampas-mobile-v1.glb",
+      "bytes": 181916,
+      "sha256": "b9cf8f77044b51352bee1c587294eac32d1d26f971f8f0625be07f93e4cf9524",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "beach/models/luna-sofa-mobile-v1.glb",
+      "bytes": 224492,
+      "sha256": "5531f8e27603556f4d6fc81c67e20bf41ec1cdb0c9096a7d96fdf59867526b27",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "beach/models/luna-tea-mobile-v1.glb",
+      "bytes": 101000,
+      "sha256": "b43bbd2d03b4733fc77ebe587ef0ed0193d33608d8d9a9b0bd01f695ae4d2a15",
+      "contentType": "model/gltf-binary"
+    },
+    {
       "key": "beach/models/tide-bed-mobile-v1.glb",
       "bytes": 317892,
       "sha256": "07bedd2aa906e5e2e367617c6f7556112d19e4726c73490876ba7b3208e1a68d",
