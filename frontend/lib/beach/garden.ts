@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Daylight } from "./daylight";
 import { seededRandom } from "./bamboo-trail";
 import {
-  GARDEN_LANTERNS, GARDEN_PAVILIONS, GARDEN_WILLOWS, GROUND_Y, HALL, LAKE, WATER_Y, gardenPavilionWorld, lakeSigned, lotusPads, reedSites, type BoatStop,
+  GARDEN_LANTERNS, GARDEN_PAVILIONS, GARDEN_WILLOWS, GROUND_Y, HALL, HALL_SEAT_LX, HALL_TIERS, LAKE, WATER_Y, gardenPavilionWorld, lakeSigned, lotusPads, reedSites, type BoatStop,
 } from "./garden-layout";
 import {
   GARDEN_MASK, LAKE_MASK, gardenGroundMaskTexture, inkMountainTexture, lakeDistanceTexture, lotusFlowerTexture, lotusPadTexture, mistTexture, reedTexture, willowTexture,
@@ -20,6 +20,7 @@ import { buildGardenLandscapeDetail } from "./garden-landscape-detail";
 import { GardenSeatLight } from "./garden-seat-light";
 import { GardenPond } from "./garden-pond";
 import { GardenFurniture } from "./garden-furniture";
+import { buildGardenNoel } from "./garden-noel";
 import type { GardenMoment } from "./net";
 
 export interface GardenWalker { x: number; z: number; moving: boolean }
@@ -104,6 +105,7 @@ export class GardenWorld {
   private readonly seatLight: GardenSeatLight;
   private readonly pond: GardenPond;
   private readonly furniture: GardenFurniture;
+  private readonly noel: ReturnType<typeof buildGardenNoel>;
   private readonly landscapeDetail: ReturnType<typeof buildGardenLandscapeDetail>;
   private readonly boats: GardenBoats;
   private readonly rain: GardenRain;
@@ -114,7 +116,7 @@ export class GardenWorld {
   private readonly textures: THREE.Texture[] = [];
   private readonly ripples = Array.from({ length: GARDEN_RIPPLE_COUNT }, () => new THREE.Vector4(0, 0, -10000, 0));
   private nextRipple = 0;
-  private readonly reflection: { target: THREE.WebGLRenderTarget; camera: THREE.PerspectiveCamera; matrix: THREE.Matrix4 };
+  private readonly reflection: GardenLakeReflection;
   private lampAmount = 0;
   private rainAmount = 0;
   private daylight: Daylight | null = null;
@@ -167,14 +169,10 @@ export class GardenWorld {
     }
 
     // 물과 반사
-    const target = new THREE.WebGLRenderTarget(256, 256, { depthBuffer: true, stencilBuffer: false, samples: 2 });
-    target.texture.colorSpace = THREE.NoColorSpace;
-    target.texture.minFilter = THREE.LinearFilter; target.texture.magFilter = THREE.LinearFilter;
-    this.reflection = { target, camera: new THREE.PerspectiveCamera(), matrix: new THREE.Matrix4() };
-    this.reflection.camera.layers.set(2);
+    this.reflection = new GardenLakeReflection(scene, mobile);
     const waterMaterial = new THREE.ShaderMaterial({
       uniforms: {
-        ...skyUniforms, ...this.fogUniforms, uReflection: { value: target.texture }, uReflect: { value: 1 }, uReflectMatrix: { value: this.reflection.matrix },
+        ...skyUniforms, ...this.fogUniforms, uReflection: { value: this.reflection.target.texture }, uReflect: { value: 1 }, uReflectMatrix: { value: this.reflection.matrix },
         uLake: { value: lake }, uLakeRect: { value: lakeRect }, uCamPos: { value: new THREE.Vector3() }, uRain: { value: 0 }, uNight: this.light.uNight,
         uRainTaps: { value: mobile ? 5 : 9 }, uJade: { value: srgb(0x477d72) }, uJadeDeep: { value: srgb(0x274e49) }, uJadeShore: { value: srgb(0x9aa992) },
         uRipples: { value: this.ripples }, uRippleLimit: { value: GARDEN_RIPPLE_COUNT },
@@ -215,7 +213,8 @@ export class GardenWorld {
     this.structures = buildGardenStructures(this.root, textures, this.gradient, mobile);
     this.seatLight = new GardenSeatLight(this.root);
     this.pond = new GardenPond(this.root, mobile);
-    this.furniture = new GardenFurniture(this.root, () => this.structures.replaceWindowChairs(), () => this.pond.replacePergolaBench());
+    this.furniture = new GardenFurniture(this.root, material => this.structures.replaceHallChairs(material), () => this.pond.replacePergolaBench(), mobile);
+    this.noel = buildGardenNoel(this.root, mobile, this.furniture);
     this.landscapeDetail = buildGardenLandscapeDetail(this.root, mobile);
     this.boats = new GardenBoats(this.root, this.gradient);
     this.rain = new GardenRain(this.root, this.time);
@@ -224,6 +223,10 @@ export class GardenWorld {
       // Reuse the four nearest pooled lamps to softly light faces in the photo court.
       { x: -7, y: 3.1, z: -11, color: 0xffdfbb }, { x: 7, y: 3.1, z: -11, color: 0xffdfbb },
       { x: 0, y: 3.2, z: -10.5, color: 0xffdfbb },
+      ...this.noel.lights,
+      ...HALL_TIERS.flatMap(tier => HALL_SEAT_LX.map(lx => ({
+        x: HALL.x + lx, y: tier.y + 2.65, z: HALL.glassZ + (tier.from + tier.to) / 2 - .6, color: 0xffd29c,
+      }))),
       ...GARDEN_LANTERNS.map((site) => ({ x: site.x, y: site.y + 0.9, z: site.z })),
       ...[-1.9, 1.9].map((lx) => { const w = gardenPavilionWorld(island, lx, 2.3); return { x: w.x, y: island.floorY + PAVILION_POST_HEIGHT - 0.5, z: w.z }; }),
       ...[-6, 6].map((lx) => ({ x: HALL.x + lx, y: 2.4 + HALL.eave - 4.3, z: HALL.glassZ + 8.2 })),
@@ -457,6 +460,7 @@ export class GardenWorld {
     this.mist.material.uniforms.uAmount.value = mistAmount;
     this.mist.visible = mistAmount > 0.03;
     this.structures.applyDaylight(d, rain);
+    this.noel.setNight(lamps);
     for (const lamp of this.lamps) { lamp.intensity = LAMP_INTENSITY * lamps; lamp.visible = lamps > 0.01; }
     this.lastLampAt.t = -Infinity;
   }
@@ -499,6 +503,7 @@ export class GardenWorld {
     (this.water.material.uniforms.uCamPos.value as THREE.Vector3).copy(position);
     const x = walker?.x ?? position.x, z = walker?.z ?? position.z;
     this.furniture.update(x, z);
+    this.noel.update(time, position, this.rainAmount, camera);
     const alighted = this.boats.update(time, dt, { x, z }, riders);
     const wake = this.boats.wake(time);
     if (wake) this.addRipple(wake.x, wake.z, 0.8, time);
@@ -525,66 +530,18 @@ export class GardenWorld {
     this.nextRipple = (this.nextRipple + 1) % GARDEN_RIPPLE_COUNT;
   }
 
-  /** 메인 렌더 직전: 큰 물체(레이어 2)를 수면에 비춘다. 저화질에서도 풍경은 유지하고 반사 해상도만 낮춘다. */
+  /** Keep the water shader running every frame, even when the scene capture is reused. */
   renderReflection(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
     if (this.disposed) return;
-    const uniforms = this.water.material.uniforms;
-    uniforms.uReflect.value = 1;
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    // The near water is the main view from every seat. Keep its silhouettes smooth,
-    // with a bounded half-resolution target rather than enlarging quarter-size pixels.
-    const scale = Math.min(this.low ? 0.25 : 0.5, (this.mobile ? 768 : 1280) / Math.max(size.x, size.y));
-    const w = Math.max(64, Math.round(size.x * scale)), h = Math.max(64, Math.round(size.y * scale));
-    const { target, camera: mirror, matrix } = this.reflection;
-    if (target.width !== w || target.height !== h) target.setSize(w, h);
-    // 수면(y = WATER_Y)에 대한 거울 카메라
-    const cameraPos = camera.getWorldPosition(new THREE.Vector3());
-    if (cameraPos.y <= WATER_Y + 0.05) { uniforms.uReflect.value = 0; return; }
-    const normal = new THREE.Vector3(0, 1, 0), planePoint = new THREE.Vector3(0, WATER_Y, 0);
-    const view = cameraPos.clone().sub(planePoint).reflect(normal).negate().add(planePoint);
-    view.y = 2 * WATER_Y - cameraPos.y; view.x = cameraPos.x; view.z = cameraPos.z;
-    const forward = camera.getWorldDirection(new THREE.Vector3());
-    const lookAt = cameraPos.clone().add(forward);
-    const target3 = new THREE.Vector3(lookAt.x, 2 * WATER_Y - lookAt.y, lookAt.z);
-    mirror.position.copy(view);
-    mirror.up.set(0, 1, 0);
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));
-    mirror.up.set(up.x, -up.y, up.z);
-    mirror.lookAt(target3);
-    mirror.near = camera.near; mirror.far = camera.far; mirror.fov = camera.fov; mirror.aspect = camera.aspect;
-    mirror.updateProjectionMatrix();
-    mirror.updateMatrixWorld();
-    // 수면 아래 물체가 거울에 비치지 않게 가까운 평면을 수면에 맞춘다 (oblique near plane).
-    const plane = new THREE.Plane(normal.clone(), -WATER_Y);
-    plane.applyMatrix4(mirror.matrixWorldInverse);
-    const clip = new THREE.Vector4(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
-    const proj = mirror.projectionMatrix, q = new THREE.Vector4();
-    q.x = (Math.sign(clip.x) + proj.elements[8]) / proj.elements[0];
-    q.y = (Math.sign(clip.y) + proj.elements[9]) / proj.elements[5];
-    q.z = -1;
-    q.w = (1 + proj.elements[10]) / proj.elements[14];
-    clip.multiplyScalar(2 / clip.dot(q));
-    proj.elements[2] = clip.x; proj.elements[6] = clip.y; proj.elements[10] = clip.z + 1; proj.elements[14] = clip.w;
-    matrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-    matrix.multiply(proj).multiply(mirror.matrixWorldInverse);
-    const previousTarget = renderer.getRenderTarget(), previousAutoClear = renderer.autoClear;
-    const previousClear = renderer.getClearColor(new THREE.Color()), previousAlpha = renderer.getClearAlpha();
-    this.water.visible = false;
-    renderer.setRenderTarget(target);
-    renderer.autoClear = false;
-    renderer.setClearColor(0x000000, 0);
-    renderer.clear();
-    renderer.render(this.scene, mirror);
-    renderer.setRenderTarget(previousTarget);
-    renderer.setClearColor(previousClear, previousAlpha);
-    renderer.autoClear = previousAutoClear;
-    this.water.visible = true;
+    const ready = this.reflection.render(renderer, camera, this.water, this.time.value, this.low);
+    this.water.material.uniforms.uReflect.value = ready ? 1 : 0;
   }
 
   setQuality(low: boolean) {
     if (this.disposed || this.low === low) return;
     this.low = low;
     this.rain.setQuality(low);
+    this.noel.setQuality(low);
     this.structures.setQuality(low);
     this.water.material.uniforms.uRainTaps.value = low ? 1 : this.mobile ? 5 : 9;
     this.water.material.uniforms.uRippleLimit.value = low ? 4 : GARDEN_RIPPLE_COUNT;
@@ -601,6 +558,7 @@ export class GardenWorld {
     if (this.disposed) return;
     this.disposed = true;
     this.seatLight.dispose();
+    this.noel.dispose();
     this.furniture.dispose();
     this.pond.dispose();
     this.structures.dispose();
@@ -618,5 +576,124 @@ export class GardenWorld {
     for (const lamp of this.lamps) lamp.dispose();
     this.sun.dispose();
     this.hemi.dispose();
+  }
+}
+
+/** A cached reflection is a pair: the texture and the projection that produced
+ * it. Neither changes between captures, so wind, rain and wakes can continue to
+ * displace the same image without jumping to an unreflected sky for one frame. */
+export class GardenLakeReflection {
+  readonly target: THREE.WebGLRenderTarget;
+  readonly matrix = new THREE.Matrix4();
+  private readonly mirror = new THREE.PerspectiveCamera();
+  private readonly frustum = new THREE.Frustum();
+  private readonly viewProjection = new THREE.Matrix4();
+  private readonly size = new THREE.Vector2();
+  private readonly eye = new THREE.Vector3();
+  private readonly rotation = new THREE.Quaternion();
+  private readonly lastEye = new THREE.Vector3();
+  private readonly lastRotation = new THREE.Quaternion();
+  private readonly lastProjection = new THREE.Matrix4();
+  private lastCapture = -Infinity;
+  private readonly look = new THREE.Vector3();
+  private readonly plane = new THREE.Plane();
+  private readonly clip = new THREE.Vector4();
+  private readonly corner = new THREE.Vector4();
+  private readonly clearColor = new THREE.Color();
+
+  constructor(private readonly scene: THREE.Scene, private readonly mobile: boolean) {
+    this.target = new THREE.WebGLRenderTarget(256, 256, { samples: mobile ? 0 : 2 });
+    this.target.texture.colorSpace = THREE.NoColorSpace;
+    this.mirror.layers.set(2);
+  }
+
+  private lakeInView(camera: THREE.PerspectiveCamera) {
+    this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.viewProjection);
+    // The radial variations in lakeRadiusAt total at most 10.5%. Pad that
+    // ellipse by the shader's 1.4 m shore fade plus mask filtering headroom.
+    for (const plane of this.frustum.planes) {
+      const { x, y, z } = plane.normal;
+      const centre = x * LAKE.x + y * WATER_Y + z * LAKE.z + plane.constant;
+      const extent = 1.105 * Math.hypot(x * LAKE.rx, z * LAKE.rz) + 2 * Math.hypot(x, z);
+      if (centre + extent < -.05) return false;
+    }
+    return true;
+  }
+
+  render(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, water: THREE.Mesh, time: number, low: boolean) {
+    const { target, mirror, matrix, eye, rotation, size } = this;
+    const limited = this.mobile || low;
+    camera.updateWorldMatrix(true, false);
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    rotation.setFromRotationMatrix(camera.matrixWorld);
+    if (eye.y <= WATER_Y + .05 || (limited && (!water.visible || !this.lakeInView(camera)))) {
+      this.lastCapture = -Infinity;
+      return false;
+    }
+
+    renderer.getDrawingBufferSize(size);
+    const cap = low ? 384 : this.mobile ? 576 : 1280;
+    const scale = Math.min(low ? .25 : this.mobile ? .4 : .5, cap / Math.max(size.x, size.y));
+    const w = Math.max(64, Math.round(size.x * scale)), h = Math.max(64, Math.round(size.y * scale));
+    const samples = limited ? 0 : 2;
+    const resize = target.width !== w || target.height !== h;
+    // Refresh moving boats and branches at 10–15 Hz while stationary. Keep
+    // the full camera rate for pans, walking, zoom, and changes of viewport.
+    const age = time - this.lastCapture;
+    if (limited && !resize && samples === target.samples && age >= 0 && age < (low ? .1 : 1 / 15)
+        && eye.distanceToSquared(this.lastEye) < .003 ** 2 && Math.abs(rotation.dot(this.lastRotation)) > 1 - 1e-7
+        && camera.projectionMatrix.equals(this.lastProjection)) return true;
+    this.lastCapture = -Infinity;
+    if (resize) target.setSize(w, h);
+    else if (samples !== target.samples) target.dispose();
+    target.samples = samples;
+
+    mirror.position.set(eye.x, 2 * WATER_Y - eye.y, eye.z);
+    mirror.up.set(0, 1, 0).applyQuaternion(rotation);
+    mirror.up.y *= -1;
+    this.look.set(0, 0, -1).applyQuaternion(rotation);
+    this.look.y *= -1;
+    mirror.lookAt(this.look.add(mirror.position));
+    mirror.near = camera.near; mirror.far = camera.far; mirror.fov = camera.fov; mirror.aspect = camera.aspect;
+    mirror.updateMatrixWorld();
+    // Clip submerged geometry at the water plane in mirror-camera space.
+    const plane = this.plane.setComponents(0, 1, 0, -WATER_Y).applyMatrix4(mirror.matrixWorldInverse);
+    const clip = this.clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+    const proj = mirror.projectionMatrix.copy(camera.projectionMatrix).elements, q = this.corner;
+    q.x = (Math.sign(clip.x) + proj[8]) / proj[0];
+    q.y = (Math.sign(clip.y) + proj[9]) / proj[5];
+    q.z = -1;
+    q.w = (1 + proj[10]) / proj[14];
+    const denominator = clip.dot(q);
+    if (Math.abs(denominator) < 1e-7) return false;
+    clip.multiplyScalar(2 / denominator);
+    proj[2] = clip.x; proj[6] = clip.y; proj[10] = clip.z + 1; proj[14] = clip.w;
+    mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
+    matrix.set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1);
+    matrix.multiply(mirror.projectionMatrix).multiply(mirror.matrixWorldInverse);
+
+    const previousTarget = renderer.getRenderTarget(), previousAutoClear = renderer.autoClear;
+    const face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
+    const previousClear = renderer.getClearColor(this.clearColor), previousAlpha = renderer.getClearAlpha();
+    const visible = water.visible;
+    try {
+      water.visible = false;
+      renderer.setRenderTarget(target);
+      renderer.autoClear = false;
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear();
+      renderer.render(this.scene, mirror);
+    } finally {
+      water.visible = visible;
+      renderer.autoClear = previousAutoClear;
+      renderer.setRenderTarget(previousTarget, face, level);
+      renderer.setClearColor(previousClear, previousAlpha);
+    }
+    this.lastEye.copy(eye);
+    this.lastRotation.copy(rotation);
+    this.lastProjection.copy(camera.projectionMatrix);
+    this.lastCapture = time;
+    return true;
   }
 }

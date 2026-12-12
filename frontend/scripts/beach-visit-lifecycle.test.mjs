@@ -7,6 +7,7 @@ import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { randomUUID } from "node:crypto";
 import * as sparklerTiming from "../lib/beach/sparkler-timing.ts";
+import * as hideout from "../lib/beach/sea-hideout-layout.ts";
 
 const compile = text => ts.transpileModule(text, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
@@ -83,7 +84,7 @@ function harness({ sessionStorage = storage(), component = "scene", props = { co
     getPavilionState() { return this.pavilionState; }
     setPavilionState(value) { this.pavilionState = { ...this.pavilionState, ...value }; this.isPavilionSeated = this.pavilionState.seated; this.options.handlers.onPavilionChange(this.pavilionState); }
     applyPavilionRest(value) {
-      if (value.spotId?.startsWith("cloud-") || this.isPavilionSeated) {
+      if (value.spotId?.startsWith("cloud-") || hideout.isHideoutSpot(value.spotId) || this.isPavilionSeated) {
         Object.assign(this.self, value);
         this.setPavilionState({ seated: value.pose === "sitting", near: true, available: true, spotId: value.spotId ?? this.pavilionState.spotId });
       }
@@ -107,6 +108,7 @@ function harness({ sessionStorage = storage(), component = "scene", props = { co
     uyuniMusicVolume = 25;
     setUyuniMusicVolume(percent) { this.uyuniMusicVolume = percent; }
     setRoomMusicPlaying(playing) { this.events.push(["musicPriority", playing]); }
+    setOwnFestival() {}
     setFireState(value) { this.events.push(["fire", plain(value)]); }
     applyFireworks() {} select() {} playCare() {}
     applyUyuniMoments(events, serverTime, ownPid) { this.events.push(["moments", plain(events), serverTime, ownPid]); }
@@ -154,6 +156,7 @@ function harness({ sessionStorage = storage(), component = "scene", props = { co
     if (name.endsWith("/net")) return net;
     if (name.endsWith("/room-music")) return roomMusic;
     if (name.endsWith("/sparkler-timing")) return sparklerTiming;
+    if (name.endsWith("/sea-hideout-layout")) return hideout;
     if (name.endsWith("/continuity")) return continuity;
     if (name.endsWith("/maps")) return maps;
     if (name.endsWith("/appearance")) return appearance;
@@ -707,6 +710,83 @@ function buttonWithText(h, text) {
   });
   return found;
 }
+
+test("walking up to the garden keeps the bamboo HUD, and exit returns to the same visit", async () => {
+  const h = harness({ props: { communityId: "ours", mapId: "bamboo" } });
+  const engine = await joined(h, entry({ mapId: "bamboo", restEnabled: false, bedEnabled: false }));
+  let garden, exits = 0;
+  engine.beginStarlight = (_, events) => (garden = events);
+  engine.endStarlight = () => { exits++; };
+  const find = predicate => {
+    let match;
+    walkElements(h.tree, node => { if (predicate(node.props)) match = node; });
+    return match?.props;
+  };
+  const labelled = name => find(props => props["aria-label"] === name);
+  const assertHUD = () => {
+    assert.equal(find(p => p.className === "top").hidden, false);
+    assert.equal(find(p => p.className === "bottomHud").hidden, false);
+    assert.ok(labelled("정원 100명 중 지금 1명"));
+    assert.ok(labelled("화면 버튼 숨기기"));
+    assert.ok(labelled("풍경 사진 찍기"));
+    assert.ok(find(p => p["aria-keyshortcuts"] === "V"));
+    assert.ok(find(p => p.className === "dockButton" && p["aria-controls"]));
+  };
+  const enter = () => labelled("별빛 정원 들어가기");
+  assert.equal(enter(), undefined);
+  engine.options.handlers.onPortalRangeChange("gate"); await h.flush();
+  assert.equal(garden, undefined);
+  assertHUD();
+  enter().onClick(); await h.flush();
+  assertHUD();
+  assert.equal(enter(), undefined);
+  assert.equal(engine.inputPaused, false);
+  garden.onNearTree(true); await h.flush();
+  assert.ok(buttonWithText(h, "소원을 빌어보자"));
+  labelled("별빛 정원 나가기 · 대나무숲으로 돌아가기").onClick(); await h.flush();
+  assertHUD();
+  assert.equal(exits, 1);
+  assert.ok(enter());
+  assert.equal(buttonWithText(h, "소원을 빌어보자"), undefined);
+  assert.equal(of(h, "enter").length, 1);
+  assert.equal(of(h, "leave").length, 0);
+  await h.unmount();
+});
+
+test("each hideout blanket button identifies the place and waits for a confirmed sit or stand", async () => {
+  const mapId = "seahideout";
+  for (const { spotId, slot, x, z, yaw } of hideout.HIDEOUT_SEATS.filter(s => s.slot === 0)) {
+    const h = harness({ props: { communityId: "ours", mapId } });
+    const engine = await joined(h, entry({ mapId, pavilionEnabled: true }));
+    const place = hideout.hideoutSeats.forSpot(spotId);
+    engine.setPavilionState({ ...place, near: true, capacity: 2, available: false, occupied: 2 }); await h.flush();
+    assert.equal(buttonWithText(h, "자리 없음").props.disabled, true);
+    engine.options.handlers.onPavilionAction(); await h.flush();
+    assert.equal(of(h, "tick").length, 0);
+    engine.setPavilionState({ available: true, occupied: 1 }); await h.flush();
+    const button = buttonWithText(h, "이불 두르고 앉기");
+    assert.ok(button.props.title.includes(place.name)); assert.equal(button.props.disabled, false);
+    button.props.onClick(); await h.flush(); engine.options.handlers.onPavilionAction(); await h.flush();
+    assert.equal(of(h, "tick").length, 1); assert.equal(of(h, "rest").length, 0);
+    assert.equal(buttonWithText(h, "이불 두르는 중…").props.disabled, true);
+    const pose = of(h, "tick")[0]; pose.resolve(tick(pose)); await h.flush();
+    const sit = of(h, "rest")[0];
+    assert.deepEqual(sit.body, { ticket: "visit-1", action: "sit", spotId });
+    assert.equal(engine.isPavilionSeated, false);
+    const seated = { pose: "sitting", spotId, slot, x, z, yaw };
+    sit.resolve(seated); await h.flush();
+    const stand = buttonWithText(h, "이불 걷고 일어나기");
+    assert.equal(stand.props["aria-pressed"], true);
+    stand.props.onClick(); await h.flush();
+    assert.equal(buttonWithText(h, "이불 걷는 중…").props.disabled, true);
+    const leaving = of(h, "tick").at(-1); leaving.resolve(tick(leaving, { selfRest: seated })); await h.flush();
+    const release = of(h, "rest").at(-1);
+    assert.deepEqual(release.body, { ticket: "visit-1", action: "stand" });
+    release.resolve({ pose: "standing", slot: null, spotId: null, x, z, yaw }); await h.flush();
+    assert.equal(engine.isPavilionSeated, false);
+    await h.unmount();
+  }
+});
 
 test("cloud spa pool and resort sofa use confirmed shared seats and retain photo/view controls", async () => {
   for (const [spotId, kind, title, exit] of [

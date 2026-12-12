@@ -1,0 +1,23 @@
+.scene{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;pointer-events:none}
+.body{display:grid;gap:14px;padding:2px 2px 20px;color:#483728}
+.balance{display:flex;align-items:center;justify-content:space-between;margin:0;font-size:14px;color:#6c5138}
+.balance b{font-size:20px;font-variant-numeric:tabular-nums}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:#eeddc0;border-radius:16px}
+.tabs button,.goods button,.action,.textButton{font:inherit;cursor:pointer;color:#503727}
+.tabs button{border:0;background:transparent;border-radius:12px;min-height:42px;font-size:14px}
+.tabs button[aria-pressed=true]{background:#fffbef;box-shadow:0 1px 4px #7257352c}
+.goods{display:grid;gap:6px}
+.goods article{display:grid;grid-template-columns:64px 1fr auto;gap:10px;align-items:center;border-bottom:1px solid #ddc7a2;padding:6px 0}
+.goods img{width:64px;height:64px;border-radius:13px}
+.goods strong,.goods small{display:block}.goods small{font-size:12px;color:#775b42;margin-top:4px}
+.goods button,.action{border:1px solid #a87d4d;background:#f3d8a5;border-radius:12px;min-height:42px;padding:6px 14px}
+.action{display:block;text-align:center;text-decoration:none;padding:13px 10px;background:#654b38;color:white}
+.goods button:disabled,.action:disabled{opacity:.62;cursor:default}
+.landscape{position:relative;overflow:hidden;border-radius:17px;background:#765f51}
+.landscape img{display:block;width:100%;aspect-ratio:1.65;object-fit:cover;object-position:50% 42%}
+.landscape div{position:absolute;inset:auto 0 0;padding:22px 16px 11px;background:linear-gradient(transparent,#291c1bce);color:#fff7e7}
+.landscape strong,.landscape small{display:block}.landscape strong{font-size:23px}.landscape small{font-size:12px}
+.detail,.note,.feedback{margin:0;line-height:1.6}.note{font-size:13px;color:#705944}
+.feedback{background:#ede5c8;padding:9px 12px;border-radius:10px;font-size:14px}
+.textButton{border:none;background:transparent;text-align:right;font-size:14px;padding:8px 0}
+@media(max-width:360px){.goods article{grid-template-columns:52px 1fr auto;gap:7px}.goods img{width:52px;height:52px}}

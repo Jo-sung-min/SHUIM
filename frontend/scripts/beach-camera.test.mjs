@@ -89,6 +89,51 @@ test("a short bamboo orbit keeps the trail visible and restores the avatar on th
   assert.equal(engine.selfNode.sprite.visible, true);
 });
 
+test("garden hall chairs keep a clear orbit through sitting, rotating and standing up", () => {
+  const { engine, camera } = fixture();
+  Object.assign(engine, { mapId: "garden", garden: {}, mobile: true, bounds: hotSpring.GARDEN_BOUNDS });
+  for (const seat of garden.GARDEN_SEATS.filter(s => s.spotId.startsWith("hall-tier-"))) {
+    engine.applyRest({ pose: "sitting", ...seat });
+    engine.updateSelf(1 / 60);
+    const p = camera.position;
+    assert.equal(engine.isPavilionSeated, true);
+    assert.ok(p.z > seat.z + 2 && hotSpring.insideHall(p.x, p.z, -.38), seat.id);
+    assert.ok(engine.canShowSelf() && camera.getWorldDirection(new THREE.Vector3()).z < -.8, seat.id);
+    for (let i = 1; i <= 32; i++) {
+      engine.orbitYaw = i * Math.PI / 16;
+      engine.updateSelf(1 / 30);
+      assert.ok(hotSpring.insideHall(p.x, p.z, -.38), `${seat.id} orbit ${i}`);
+    }
+    engine.applyRest({ pose: "standing", x: seat.x, z: seat.z, yaw: seat.yaw });
+    engine.updateSelf(1 / 60);
+    assert.ok(!engine.isPavilionSeated && hotSpring.insideHall(p.x, p.z, -.38), `${seat.id} standing`);
+  }
+});
+
+test("garden camera respects the hall corners, side walls and open side doors while easing", () => {
+  const { engine, camera } = fixture(), hall = hotSpring.HALL;
+  Object.assign(engine, { mapId: "garden", garden: {}, bounds: hotSpring.GARDEN_BOUNDS });
+  for (const side of [-1, 1]) {
+    const wallX = hall.x + side * hall.halfX;
+    Object.assign(engine.self, { x: wallX - side, z: hall.doorZ, pitch: .35 });
+    engine.orbitYaw = side * Math.PI / 2;
+    engine.followSnap = true;
+    engine.placeFollowCamera(1 / 60);
+    const p = camera.position;
+    assert.ok((p.x - wallX) * side > 2, "a clear line through the door stays open");
+    engine.self.z = hall.z;
+    engine.placeFollowCamera(1 / 60);
+    assert.ok(hotSpring.insideHall(p.x, p.z, -.38), "the old orbit cannot ease through the side wall");
+    assert.equal(engine.canShowSelf(), false, "hide the avatar when the camera is at its shoulder");
+    for (const end of [-1, 1]) {
+      engine.self.z = end > 0 ? hall.backZ - 1 : hall.glassZ + 1;
+      engine.orbitYaw = Math.atan2(side, end);
+      engine.placeFollowCamera(.1);
+      assert.ok(hotSpring.insideHall(p.x, p.z, -.65), "keep the lens out of the corner post");
+    }
+  }
+});
+
 test("portrait pond seating leaves its water effects above the character's head", () => {
   for (const seat of garden.GARDEN_SEATS.filter(seat => seat.spotId.startsWith("pond-bench-"))) {
     const { engine, camera } = fixture();

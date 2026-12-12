@@ -7,7 +7,7 @@ import { stoneLanternGeometry } from "./bamboo";
 import { PAVILION_HALF, PAVILION_POST_HEIGHT, PAVILION_RISE, PAVILION_STEP_LENGTH, seededRandom } from "./bamboo-trail";
 import {
   BRIDGE_Y, GARDEN_BRIDGE, GARDEN_LANTERNS, GARDEN_PAVILIONS, GARDEN_PIERS, GROUND_Y, HALL, HALL_BENCH_HEIGHT, HALL_SEAT_LX, HALL_STAIR_HALF, HALL_STAIR_RUN,
-  HALL_TIERS, PIER_Y, WATER_Y, WINDOW_CHAIR_OFFSET, gardenPavilionWorld, pierEnd,
+  HALL_TIERS, PIER_Y, WATER_Y, gardenPavilionWorld, pierEnd,
 } from "./garden-layout";
 import { GARDEN_GLASS_FRAG, GARDEN_GLASS_VERT } from "./garden-shader";
 import { latticeTexture, plasterTexture } from "./garden-ink";
@@ -65,7 +65,7 @@ function plaqueTexture(text: string): THREE.Texture {
   ctx.strokeStyle = "#8a6b3f"; ctx.lineWidth = 8; ctx.strokeRect(10, 10, 492, 140);
   ctx.fillStyle = "#e7d7a8"; ctx.font = "bold 92px 'Noto Serif KR', 'Nanum Myeongjo', serif";
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.fillText(text, 256, 84);
+  ctx.fillText(text, 256, 84, 440);
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -77,7 +77,7 @@ export interface GardenStructures {
   applyDaylight(d: Daylight, rain: number): void;
   setTime(time: number): void;
   setQuality(low: boolean): void;
-  replaceWindowChairs(): void;
+  replaceHallChairs(material: THREE.MeshStandardMaterial): void;
   dispose(): void;
 }
 
@@ -125,8 +125,12 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
       shader.vertexShader = `varying vec3 vHallBouncePosition; varying vec3 vHallBounceNormal;\n${shader.vertexShader}`.replace(
         "#include <project_vertex>",
         `#include <project_vertex>
-        vHallBouncePosition = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vHallBounceNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+        vec4 hallPosition = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          hallPosition = instanceMatrix * hallPosition;
+        #endif
+        vHallBouncePosition = (modelMatrix * hallPosition).xyz;
+        vHallBounceNormal = transformNormalByInverseViewMatrix(transformedNormal, viewMatrix);`,
       );
       shader.fragmentShader = `uniform float uHallBounce; uniform float uHallBounceStrength; uniform vec3 uHallBounceColor;
         varying vec3 vHallBouncePosition; varying vec3 vHallBounceNormal;\n${shader.fragmentShader}`.replace(
@@ -135,20 +139,58 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
         float hallBounceMask = (1.0 - smoothstep(${(HALL.halfX - .5).toFixed(2)}, ${(HALL.halfX + .2).toFixed(2)}, abs(vHallBouncePosition.x - ${HALL.x.toFixed(2)})))
           * smoothstep(${(HALL.glassZ - .2).toFixed(2)}, ${(HALL.glassZ + .35).toFixed(2)}, vHallBouncePosition.z)
           * (1.0 - smoothstep(${(HALL.backZ - .15).toFixed(2)}, ${(HALL.backZ + .2).toFixed(2)}, vHallBouncePosition.z));
-        float hallBounceFacing = 0.45 + 0.55 * max(dot(normalize(vHallBounceNormal), normalize(vec3(-0.28, 0.74, -0.61))), 0.0);
+        float hallBounceFacing = 0.5 + 0.5 * max(dot(normalize(vHallBounceNormal), normalize(vec3(-0.28, 0.74, -0.61))), 0.0);
         totalEmissiveRadiance += diffuseColor.rgb * uHallBounceColor * (uHallBounce * uHallBounceStrength * hallBounceMask * hallBounceFacing);`,
       );
     };
     material.customProgramCacheKey = () => "garden-hall-warm-bounce-v1";
   };
   for (const [material, strength] of [
-    [linen, .17], [sageLinen, .2], [wood, .09], [darkWood, .055], [floorWood, .085],
-    [ceiling, .05], [plasterMat, .045], [ceramic, .065], [brass, .045],
+    [linen, .52], [sageLinen, .5], [wood, .39], [darkWood, .19], [floorWood, .32],
+    [ceiling, .14], [plasterMat, .18], [ceramic, .36], [brass, .34],
   ] as const) addHallBounce(material, strength);
+  // All eight runners are merged. Work in metres to keep the braid an even
+  // width on both axes, and fade the small stitches at grazing angles.
+  const runner = new THREE.ShaderMaterial({
+    name: "winter-wool", toneMapped: false, uniforms: { uNight: hallBounce },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float uNight;
+      void main() {
+        vec2 p = (vUv-.5)*vec2(10.,3.48);
+        vec2 edge = vec2(5.,1.74)-abs(p);
+        float d = min(edge.x,edge.y);
+        float aa = clamp(fwidth(d),.002,.05);
+        vec3 wine = vec3(.49,.116,.114);
+        vec3 flax = vec3(.98,.795,.54);
+        vec3 wool = mix(wine,vec3(.113,.251,.217),1.-smoothstep(.29-aa,.29+aa,d));
+        float trim = min(abs(d-.058),abs(d-.3));
+        float embroidery = 1.-smoothstep(.012-aa,.012+aa,trim);
+        float s = edge.x < edge.y ? p.y : p.x;
+        vec2 motif = abs(vec2(mod(s+.15,.30)-.15,d-.18));
+        float diamond = motif.x+motif.y;
+        embroidery = max(embroidery, 1.-smoothstep(.018-aa,.018+aa,abs(diamond-.083)));
+        embroidery = max(embroidery, 1.-smoothstep(.018,.032,diamond));
+        wool = mix(wool,flax,embroidery);
+        float grain = fract(sin(dot(floor(p*160.), vec2(12.98,78.23)))*437.53);
+        wool *= 1. + .14*(grain-.5)*(1.-smoothstep(.003,.021,fwidth(p.y)));
+        vec2 foot = vec2(mod(p.x+1.8,3.6)-1.8,p.y+.48);
+        float contact = 1.-smoothstep(.23,.95,length(foot*vec2(1.,1.13)));
+        float pool = 1.-smoothstep(.14,1.9,length(foot-vec2(.0,1.1)));
+        wool *= (1.-contact*.68)*mix(1.,.76+.34*pool,uNight);
+        gl_FragColor = vec4(wool,1.);
+      }`,
+  });
   const materials: THREE.Material[] = [stone, darkStone, plinth, wood, darkWood, floorWood, pavilionWood, tile, ridge, frame, plasterMat, underside, ceiling, linen, sageLinen, ceramic, deskShade, latticeMat, paper, crystal, brass, plaque];
   const owned: THREE.BufferGeometry[] = [];
   const parts: Part[] = [];
-  const windowChairs: Part[] = [];
+  const fallbackChairs: Part[] = [];
   const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), euler = new THREE.Euler();
   const box = new THREE.BoxGeometry(1, 1, 1), cylinder = new THREE.CylinderGeometry(1, 1, 1, 12, 1);
   const softWood = new RoundedBoxGeometry(1, 1, 1, 1, 0.035);
@@ -164,7 +206,9 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
     new THREE.Vector2(0.047, 0.45), new THREE.Vector2(0.05, 0.4),
   ], 12);
   const bud = new THREE.SphereGeometry(0.042, 6, 4), lampShade = new THREE.SphereGeometry(1, 12, 8);
-  owned.push(box, cylinder, softWood, cushion, saucer, cup, vase, bud, lampShade);
+  const wool = new THREE.PlaneGeometry(10, 3.48).rotateX(-Math.PI / 2);
+  materials.push(runner);
+  owned.push(box, cylinder, softWood, cushion, saucer, cup, vase, bud, lampShade, wool);
   const place = (name: string, geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, ry = 0, rx = 0, rz = 0) => {
     const piece = geometry.clone();
     matrix.compose(new THREE.Vector3(x, y, z), quaternion.setFromEuler(euler.set(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
@@ -199,11 +243,12 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
       const x0 = side * (HALL_STAIR_HALF + 0.6), x1 = side * (hx - 1.4);
       const centre = (x0 + x1) / 2, width = Math.abs(x1 - x0);
       const row = HALL.glassZ + (tier.from + tier.to) / 2;
+      place("runner", wool, runner, HALL.x + side * 7.2, tier.y + .008, row - .3);
       const rear = tierIndex === HALL_TIERS.length - 1;
       const upholstery = tierIndex % 2 ? sageLinen : linen;
+      const firstChairPart = parts.length;
       for (const lx of HALL_SEAT_LX) if (Math.sign(lx) === side) {
         const x = HALL.x + lx, paired = rear && Math.abs(lx) > 6;
-        const firstChairPart = parts.length;
         place("chair-base", softWood, wood, x, tier.y + HALL_BENCH_HEIGHT - .16, row + .02, 1.4, .2, .88);
         for (const dx of [-.52, .52]) for (const dz of [-.3, .32]) place("chair-foot", box, darkWood, x + dx, tier.y + .13, row + dz, .09, .26, .09);
         // The horizontal cushion still finishes at the original 0.45 m seat height.
@@ -217,7 +262,6 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
         // A soft head cushion and rear timber shell make a sheltered pocket without blocking the view.
         place("chair-head-cushion", softWood, upholstery, x, tier.y + 1.4, row + .49, 1.13, .22, .25);
         place("chair-rear-shell", softWood, wood, x, tier.y + .92, row + .69, 1.43, .99, .1, 0, .075);
-        if (tierIndex === 0 && Math.abs(lx) === WINDOW_CHAIR_OFFSET) windowChairs.push(...parts.splice(firstChairPart));
       }
       if (rear) {
         const sofaX = HALL.x + side * 9;
@@ -232,12 +276,14 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
           place("loveseat-outer-shell", softWood, wood, sofaX + edge * 2.66, tier.y + .86, row + .38, .09, 1.2, .86);
         }
       }
+      fallbackChairs.push(...parts.splice(firstChairPart));
       place("desk", softWood, wood, HALL.x + centre, tier.y + 0.7, row - 0.95, width, 0.05, 0.55);
       for (const lx of [x0 + side * 0.2, x1 - side * 0.2]) place("desk-leg", box, darkWood, HALL.x + lx, tier.y + 0.35, row - 0.95, 0.08, 0.7, 0.45);
       for (const lx of HALL_SEAT_LX) if (Math.sign(lx) === side) {
         place("desk-lamp", cylinder, brass, HALL.x + lx + 0.5 * side, tier.y + 0.93, row - 1.05, 0.02, 0.4, 0.02);
         place("desk-lamp-base", cylinder, brass, HALL.x + lx + 0.5 * side, tier.y + 0.74, row - 1.05, 0.1, 0.024, 0.1);
-        place("desk-lamp-shade", lampShade, deskShade, HALL.x + lx + 0.5 * side, tier.y + 1.12, row - 1.05, 0.16, 0.075, 0.16);
+        place("desk-lamp-shade", lampShade, deskShade, HALL.x + lx + 0.5 * side, tier.y + 1.12, row - 1.05, .185, .107, .185);
+        place("desk-lamp-finial", cylinder, brass, HALL.x + lx + .5 * side, tier.y + 1.23, row - 1.05, .025, .03, .025);
         place("tea-saucer", saucer, ceramic, HALL.x + lx - 0.28 * side, tier.y + 0.736, row - 0.91);
         place("tea-cup", cup, ceramic, HALL.x + lx - 0.28 * side, tier.y + 0.748, row - 0.91);
       }
@@ -454,6 +500,9 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
 
   /* ---------------- 밤의 글로우 (석등 + 정자 등롱 + 샹들리에 + 뒷벽 등) ---------------- */
   const glowSites: { x: number; y: number; z: number; size: number }[] = [
+    ...HALL_TIERS.flatMap(tier => HALL_SEAT_LX.map(lx => ({
+      x: HALL.x + lx + Math.sign(lx) * .5, y: tier.y + 1.12, z: HALL.glassZ + (tier.from + tier.to) / 2 - 1.05, size: 1.36,
+    }))),
     ...GARDEN_LANTERNS.map((site) => ({ x: site.x, y: site.y + 0.83 * 1.1, z: site.z, size: 1.7 })),
     ...[-1.9, 1.9].map((lx) => { const w = gardenPavilionWorld(island, lx, 2.3); return { x: w.x, y: island.floorY + PAVILION_POST_HEIGHT - 0.5, z: w.z, size: 2.0 }; }),
     ...[-6, 6].map((lx) => ({ x: HALL.x + lx, y: eaveY - 4.3, z: HALL.glassZ + 8.2, size: 4.2 })),
@@ -484,14 +533,14 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
 
   /* ---------------- 재질별 병합 ---------------- */
   const groups = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  // Pack the two substitute chairs at the end of each material batch. Once
+  // Pack the substitute seating at the end of each material batch. Once
   // the GLB is ready its draw range can be trimmed without rebuilding the hall.
   const chairVertices = new Map<THREE.Material, number>();
-  for (const { material, geometry } of windowChairs) {
+  for (const { material, geometry } of fallbackChairs) {
     const count = geometry.index?.count ?? geometry.getAttribute("position").count;
     chairVertices.set(material, (chairVertices.get(material) ?? 0) + count);
   }
-  parts.push(...windowChairs);
+  parts.push(...fallbackChairs);
   const chairRanges = new Map<THREE.BufferGeometry, number>();
   for (const part of parts) {
     if (!groups.has(part.material)) groups.set(part.material, []);
@@ -515,7 +564,9 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
   const crystalGlow = new THREE.Color(0xffd7a2);
   return {
     root,
-    replaceWindowChairs() {
+    replaceHallChairs(material) {
+      if (disposed) return;
+      addHallBounce(material, .72);
       for (const [geometry, count] of chairRanges) geometry.setDrawRange(0, count);
     },
     applyDaylight(d, rain) {
@@ -523,11 +574,12 @@ export function buildGardenStructures(scene: THREE.Object3D, textures: { wood: T
       const lamps = THREE.MathUtils.clamp(d.lanterns, 0, 1);
       const indoor = Math.max(lamps, rain * 0.55);
       hallBounce.value = indoor;
+      castle.setNight(lamps);
       photoZone.applyDaylight(lamps);
       night.value = indoor;
       glow.visible = indoor > 0.02;
       paper.color.copy(dim).lerp(warm, indoor);
-      deskShade.emissive.setHex(0x000000).lerp(warm, indoor * 0.26);
+      deskShade.emissive.copy(warm).multiplyScalar(indoor * 1.45);
       windowMaterial.color.setHex(0x2a2622).lerp(warm, lamps);
       latticeMat.color.copy(latticeDay).lerp(latticeNight, indoor);
       crystal.emissive.setHex(0x000000).lerp(crystalGlow, indoor * 0.25);

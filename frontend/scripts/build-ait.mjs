@@ -17,6 +17,8 @@ const outDir = path.join(root, "out-ait");
 
 /** 서버가 있어야 하거나 미니앱에는 필요 없는 라우트 */
 const SERVER_ONLY = [
+  "app/starlight-garden", // 대나무숲으로 연결하는 이전 웹 주소
+  "app/admin/bamboo-garden", // 이전 미리보기 주소
   "app/.well-known", // 안드로이드 앱 링크 확인 파일 (요청 때 환경변수를 읽는다)
   "app/sitemap.ts",
   "app/robots.ts",

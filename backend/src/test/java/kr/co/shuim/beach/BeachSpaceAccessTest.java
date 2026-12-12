@@ -86,6 +86,51 @@ class BeachSpaceAccessTest {
     }
 
     @Test
+    void hideoutPairsHaveIndependentSlotsAndMatchTheRoomViews() {
+        record Seat(String spot, int slot, double x, double z, double fx, double fz) {}
+        var room = new BeachRoom(System::currentTimeMillis, false, BeachMap.SEA_HIDEOUT);
+        // Claim slot 1 first to verify nearest-seat selection rather than allocation in table order.
+        for (var seat : List.of(
+            new Seat("seahideout-window-bench", 1, -1.9, -.87, 0, -1),
+            new Seat("seahideout-window-bench", 0, -3.5, -.87, 0, -1),
+            new Seat("seahideout-daybed", 1, -5.10, 2.60, 1, -.42),
+            new Seat("seahideout-daybed", 0, -5.10, 1.20, 1, -.18),
+            new Seat("seahideout-quilt", 1, -.48, 5.03, 0, -1),
+            new Seat("seahideout-quilt", 0, -2.05, 5.03, 0, -1),
+            new Seat("seahideout-hearth", 1, 1.12, 1.92, -.36, -1.58),
+            new Seat("seahideout-hearth", 0, -.22, 1.88, .98, -1.54))) {
+            for (var map : BeachMap.values()) {
+                assertEquals(map == BeachMap.SEA_HIDEOUT, map.supportsRestSpot(seat.spot()), seat.spot());
+            }
+            var visitor = room.enter(seat.spot() + seat.slot(), "visitor", Set.of());
+            room.tick(visitor.ticket(), seat.x(), seat.z(), 0, false, null, null);
+            var rest = room.rest(visitor.ticket(), "sit", seat.spot());
+            assertEquals("sitting", rest.pose());
+            assertEquals(seat.spot(), rest.spotId());
+            assertEquals(seat.slot(), rest.slot());
+            assertEquals(seat.x(), rest.x(), 1e-9);
+            assertEquals(seat.z(), rest.z(), 1e-9);
+            assertEquals(Math.atan2(-seat.fx(), -seat.fz()), rest.yaw(), 1e-9);
+        }
+    }
+
+    @Test
+    void hideoutDaybedRespectsReachForEachFreeSeatAndReleasesOnStanding() {
+        var room = new BeachRoom(System::currentTimeMillis, false, BeachMap.SEA_HIDEOUT);
+        String spot = "seahideout-daybed";
+        var first = room.enter("first", "first", Set.of());
+        var second = room.enter("second", "second", Set.of());
+        room.tick(first.ticket(), -2.599, 2.6, 0, false, null, null);
+        assertEquals(400, assertThrows(ApiException.class, () -> room.rest(first.ticket(), "sit", spot)).status());
+        for (var visitor : List.of(first, second)) room.tick(visitor.ticket(), -2.6, 2.6, 0, false, null, null);
+        assertEquals(400, assertThrows(ApiException.class, () -> room.rest(first.ticket(), "lie", spot)).status());
+        assertEquals(1, room.rest(first.ticket(), "sit", spot).slot());
+        assertEquals(409, assertThrows(ApiException.class, () -> room.rest(second.ticket(), "sit", spot)).status());
+        assertEquals(-2.6, room.rest(first.ticket(), "stand", null).x(), 1e-9);
+        assertEquals(1, room.rest(second.ticket(), "sit", spot).slot());
+    }
+
+    @Test
     void mapsOpenOneByOneEachTimeTheCircleOutgrowsAFullMap() {
         assertEquals(List.of(0, 21, 41, 61, 81, 101, 121), SpaceMaps.ORDER.stream().map(SpaceMaps::membersToOpen).toList());
         assertTrue(SpaceMaps.open("beach", 0));

@@ -24,7 +24,7 @@ const trail = await load("../lib/beach/bamboo-trail.ts", {}, [
 ]);
 const layout = await load("../lib/beach/garden-layout.ts", trail, [
   "BRIDGE_Y", "GARDEN_BRIDGE", "GARDEN_LANTERNS", "GARDEN_PAVILIONS", "GARDEN_PIERS", "GARDEN_PHOTO_ZONE", "GROUND_Y", "HALL", "HALL_BENCH_HEIGHT", "HALL_SEAT_LX", "HALL_STAIR_HALF", "HALL_STAIR_RUN",
-  "HALL_TIERS", "WINDOW_CHAIR_OFFSET", "PIER_Y", "WATER_Y", "gardenPavilionWorld", "pierEnd", "GARDEN_SEATS",
+  "HALL_TIERS", "WINDOW_CHAIR_OFFSET", "PIER_Y", "WATER_Y", "gardenPavilionWorld", "pierEnd", "GARDEN_SEATS", "GARDEN_PHOTO_SITES",
   "BOAT_STOPS", "GARDEN_POLYLINES", "GARDEN_POND_BENCHES", "GARDEN_WILLOWS", "GARDEN_WALK_RADIUS", "LAKE", "insideHall", "lakeRadiusAt", "lakeSigned", "onBridge", "onPier",
 ]);
 const roofs = await load("../lib/beach/bamboo-pavilions.ts", trail, ["hipRoofGeometry", "hipRidgeGeometry", "roofTileTexture"]);
@@ -148,6 +148,29 @@ test("rounded hall cushions still meet all 24 server-aligned seat positions", ()
   structures.dispose(); gradient.dispose();
 });
 
+test("the plush chairs retire just the fallback seats and share the hall's weather lighting", () => {
+  const { scene, structures, gradient } = build(true);
+  const material = new THREE.MeshStandardMaterial();
+  const desks = scene.getObjectByName("garden-warm-oak");
+  const upholstery = ["linen", "sage"].map(name => scene.getObjectByName(`garden-${name}-cushions`));
+  structures.replaceHallChairs(material);
+  for (const seat of layout.GARDEN_SEATS.filter(s => s.spotId.startsWith("hall-tier-"))) {
+    const ray = new THREE.Raycaster(new THREE.Vector3(seat.x, seat.baseY + 1.6, seat.z), new THREE.Vector3(0,-1,0), 0, 1.6);
+    assert.equal(ray.intersectObjects([...upholstery,desks]).length, 0, "old cushion and plinth disappear");
+    ray.ray.origin.z -= .95;
+    assert.ok(ray.intersectObject(desks).length, "reading desk remains");
+  }
+  const shader = { uniforms: {}, vertexShader: "#include <project_vertex>", fragmentShader: "#include <emissivemap_fragment>" };
+  material.onBeforeCompile(shader);
+  assert.match(shader.vertexShader, /instanceMatrix \* hallPosition/);
+  assert.match(shader.fragmentShader, /totalEmissiveRadiance/);
+  structures.applyDaylight({ lanterns: 1 }, 0);
+  assert.equal(shader.uniforms.uHallBounce.value, 1);
+  structures.applyDaylight({ lanterns: 0 }, 0);
+  assert.equal(shader.uniforms.uHallBounce.value, 0);
+  structures.dispose(); gradient.dispose(); material.dispose();
+});
+
 test("castle masonry preserves the hall doors, glass sightlines and central aisle", () => {
   const { scene, structures, gradient } = build(true), castle = scene.getObjectByName("garden-castle");
   const glass = scene.getObjectByName("garden-hall-glass");
@@ -239,7 +262,7 @@ test("natural garden materials remain merged and bounded without new light or sh
       for (const material of materials) assert.ok(!material.isMeshToonMaterial, `${object.name} avoids stepped flat shading`);
     });
     assert.equal(lights, 0);
-    assert.ok(meshes <= 41, `${meshes} material batches including the seven-mesh Christmas festival`);
+    assert.ok(meshes <= 40, `${meshes} material batches including the six-mesh photo exhibition`);
     assert.ok(triangles < 190000, `${triangles} structure triangles`);
     const warmWood = scene.getObjectByName("garden-pavilion-timber").material;
     assert.ok(warmWood.color.r < warmWood.color.g * 2.1, "pavilion wood stays warm brown instead of saturated red");
@@ -257,7 +280,7 @@ test("the old moon wall is open at eye height, and neon switches on without extr
       assert.ok(!object.isLight);
       if (object.isMesh) triangles += (object.geometry.index?.count ?? object.geometry.getAttribute("position").count) / 3;
     });
-    assert.equal(zone.children.filter(object => object.isMesh).length, 7);
+    assert.equal(zone.children.filter(object => object.isMesh).length, 6);
     assert.ok(triangles < 100000, `${triangles} neon court and perimeter triangles`);
     for (const x of [-4, -2, 0, 2, 4]) {
       const ray = new THREE.Raycaster(new THREE.Vector3(x, layout.GROUND_Y + 1.5, -10), new THREE.Vector3(0, 0, -1), 0, 9);
@@ -270,7 +293,7 @@ test("the old moon wall is open at eye height, and neon switches on without extr
     structures.applyDaylight({ lanterns: 1 }, 0);
     assert.ok(halo.opacity > 0); assert.equal(pools.uniforms.uNight.value, 1);
     assert.equal(scene.getObjectByName("photo-neon-core").material.color.r, 1);
-    t.diagnostic(`${mobile ? "mobile" : "desktop"}: seven meshes + one Points batch, ${triangles} photo court/perimeter triangles, zero added lights`);
+    t.diagnostic(`${mobile ? "mobile" : "desktop"}: six meshes, ${triangles} photo court/perimeter triangles, zero added lights`);
     structures.dispose(); gradient.dispose();
   }
 });

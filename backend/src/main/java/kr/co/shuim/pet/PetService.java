@@ -19,13 +19,16 @@ public class PetService {
     PetService(JdbcClient jdbc, ObjectMapper json, Clock clock) { this.jdbc = jdbc; this.json = json; this.clock = clock; }
     public record Answers(String mood, Integer intensity, String reason, String note, String need) {}
     public record JournalInput(String date, Answers answers) {}
+    public record EncounterInput(String stage) {}
+    private static final List<String> ENCOUNTER_STAGES = List.of("window", "path", "egg", "home", "incubator", "hatch", "complete");
     public record View(String name, int food, int xp, int level, int levelStart, int levelEnd,
                        String date, int meals, int earned, Answers answers, int reward,
                        int points, int homeId, List<Integer> ownedHomes, List<PetHomes.Home> homes, String appearance, int affinity, boolean snacked,
                        int warmth, int clean, int energy, boolean bathed, Boolean lightsOff, boolean glow,
                        List<String> appearances,
                        PetDays.Sky sky, List<String> weatherSeen, List<String> newWeather, List<Task> tasks, boolean tasksRewarded,
-                       List<PetDecor.Item> furniture, List<String> ownedFurniture, List<Placed> placed) {}
+                       List<PetDecor.Item> furniture, List<String> ownedFurniture, List<Placed> placed,
+                       List<PetPantry.Food> menu, Map<String, Integer> pantry, int pantryRevision, String encounterStage) {}
     /** 이 공간에 놓인 가구 하나: 무대(480×700) 위 그림의 가운데 */
     public record Placed(String item, int x, int y) {}
     /** 오늘의 돌봄 한 칸 */
@@ -143,19 +146,24 @@ public class PetService {
         int level = PetRules.level(s.xp());
         var care = readCare(uid);
         var night = PetRules.night(s.date(), ZonedDateTime.now(clock).getHour());
-        int points = jdbc.sql("SELECT visit_points FROM user_pets WHERE user_id=?").param(uid).query(Integer.class).single();
-        int homeId = jdbc.sql("SELECT home_id FROM user_pets WHERE user_id=?").param(uid).query(Integer.class).single();
-        String appearance = jdbc.sql("SELECT appearance FROM user_pets WHERE user_id=?").param(uid).query(String.class).single();
+        record Room(int points, int homeId, String appearance, int pantryRevision, String encounterStage) {}
+        var room = jdbc.sql("SELECT visit_points, home_id, appearance, pantry_revision, encounter_stage FROM user_pets WHERE user_id=?")
+            .param(uid).query((rs, i) -> new Room(rs.getInt(1), rs.getInt(2), rs.getString(3), rs.getInt(4), rs.getString(5))).single();
+        var homes = owned(uid);
+        Map<String, Integer> pantry = new LinkedHashMap<>();
+        jdbc.sql("SELECT item, quantity FROM pet_pantry WHERE user_id=? AND quantity > 0").param(uid)
+            .query((rs, i) -> Map.entry(rs.getString(1), rs.getInt(2))).list().forEach(entry -> pantry.put(entry.getKey(), entry.getValue()));
         return new View(p.name(), s.food(), s.xp(), level, PetRules.LEVELS[level - 1],
             level == 10 ? 720 : PetRules.LEVELS[level], s.date().toString(), s.meals(),
-            Integer.bitCount(mask(uid, s.date())), answers(uid, s.date()), reward, points, homeId, owned(uid), PetHomes.ALL, appearance, affinity(uid, appearance), snacked(uid, s.date()),
+            Integer.bitCount(mask(uid, s.date())), answers(uid, s.date()), reward, room.points(), room.homeId(), homes,
+            PetHomes.offers(homes), room.appearance(), affinity(uid, room.appearance()), snacked(uid, s.date()),
             care.care().warmth(), care.care().clean(), care.care().energy(), s.date().equals(care.bathDate()),
             night != null && night.equals(care.lightsNight()) ? Boolean.valueOf(care.lightsOff()) : null, PetRules.glow(care.care()), APPEARANCES,
             sky(uid, s.date()), jdbc.sql("SELECT weather FROM pet_weather_seen WHERE user_id = ? ORDER BY first_day, weather").param(uid).query(String.class).list(), newWeather,
             dayTasks(uid, s.date()).map(t -> { var list = new ArrayList<Task>(); for (int i = 0; i < t.tasks().size(); i++) list.add(new Task(t.tasks().get(i), (t.done() & (1 << i)) != 0)); return (List<Task>) list; }).orElse(List.of()),
             dayTasks(uid, s.date()).map(DayTasks::rewarded).orElse(false),
             PetDecor.ITEMS, jdbc.sql("SELECT item FROM pet_furniture WHERE user_id = ? ORDER BY bought_at, item").param(uid).query(String.class).list(),
-            placed(uid, homeId));
+            placed(uid, room.homeId()), PetPantry.MENU, pantry, room.pantryRevision(), room.encounterStage());
     }
     /** 이 공간에 놓인 가구 (위에서 아래로: 화면은 아래쪽 것을 앞에 그린다) */
     private List<Placed> placed(String uid, int homeId) {
@@ -163,7 +171,9 @@ public class PetService {
             .query((rs, i) -> new Placed(rs.getString("item"), rs.getInt("x"), rs.getInt("y"))).list();
     }
     /** 꾸미기 입력: 가구와 놓을 곳(가운데). remove 면 이 공간에서 넣어 둔다 (산 가구는 남는다) */
-    public record DecorInput(String item, Integer x, Integer y, Boolean remove) {}
+    public record DecorInput(String item, Integer x, Integer y, Boolean remove, Integer homeId) {
+        public DecorInput(String item, Integer x, Integer y, Boolean remove) { this(item, x, y, remove, null); }
+    }
     /**
      * 꾸미기: 지금 머무는 공간의 원하는 곳에 가구를 놓거나 옮긴다. 아직 없는 가구는 방문포인트로 사서 놓는다(장부 furniture:가구, 한 번만).
      * 위치는 보이는 상자 안으로 맞추고, 한 공간에는 같은 가구 하나, 모두 PetDecor.MAX_PER_HOME 개까지.
@@ -174,6 +184,8 @@ public class PetService {
         if (!remove && (in.x() == null || in.y() == null)) throw ApiException.badRequest("놓을 곳을 골라 주세요.");
         var p = lock(uid, ZonedDateTime.now(clock)); // 포인트 차감과 배치를 기기 사이에서 한 줄로 세운다
         int homeId = jdbc.sql("SELECT home_id FROM user_pets WHERE user_id=?").param(uid).query(Integer.class).single();
+        if (in.homeId() != null && in.homeId() != homeId)
+            throw new ApiException(409, "머무는 공간이 바뀌었어요. 방을 확인하고 다시 놓아 주세요.");
         if (remove) {
             jdbc.sql("DELETE FROM pet_decor WHERE user_id = ? AND home_id = ? AND item = ?").param(uid).param(homeId).param(item.id()).update();
             return save(uid, p, 0);
@@ -212,6 +224,25 @@ public class PetService {
         var fresh = recordWeather(uid, p.state().date());
         return save(uid, reward == 0 ? p : fed(p, reward, now), reward, fresh);
     }
+    @Transactional public View encounter(String uid, EncounterInput input) {
+        String target = input == null ? null : input.stage();
+        int next = target == null ? -1 : ENCOUNTER_STAGES.indexOf(target);
+        if (next < 0) throw ApiException.badRequest("첫 만남의 장면을 확인해 주세요.");
+        var pet = lock(uid, ZonedDateTime.now(clock));
+        String stage = jdbc.sql("SELECT encounter_stage FROM user_pets WHERE user_id=?")
+            .param(uid).query(String.class).single();
+        int current = ENCOUNTER_STAGES.indexOf(stage);
+        if (next > current + 1) throw new ApiException(409, "지금 장면을 마친 뒤 이어가 주세요.");
+        if (next == current + 1) {
+            if ("complete".equals(target)) {
+                jdbc.sql("INSERT INTO pet_owned_homes(user_id, home_id) VALUES (?, ?) ON CONFLICT DO NOTHING")
+                    .param(uid).param(PetHomes.STARTER_ROOM).update();
+                jdbc.sql("UPDATE user_pets SET home_id=? WHERE user_id=?").param(PetHomes.STARTER_ROOM).param(uid).update();
+            }
+            jdbc.sql("UPDATE user_pets SET encounter_stage=? WHERE user_id=?").param(target).param(uid).update();
+        }
+        return save(uid, pet, 0);
+    }
     /** 새 마음밥: 재고·경험치를 더하고 오늘 아직 못 먹은 끼니를 채운다 (지난 끼니는 빚이 아니다) */
     private static Pet fed(Pet p, int reward, ZonedDateTime now) {
         var s = p.state();
@@ -246,7 +277,9 @@ public class PetService {
     @Transactional public int rewardToday(String uid) {
         return rewardRecords(uid, ZonedDateTime.now(clock).toLocalDate());
     }
-    public record HomeInput(int homeId) {}
+    public record HomeInput(int homeId, Integer cost) {
+        public HomeInput(int homeId) { this(homeId, null); }
+    }
     public record AppearanceInput(String appearance) {}
     static String validateAppearance(String value) {
         if (value == null || !APPEARANCES.contains(value))
@@ -266,12 +299,49 @@ public class PetService {
         var owned = owned(uid);
         var home = PetHomes.check(input.homeId(), PetRules.level(p.state().xp()), points, owned);
         if (!owned.contains(home.id())) {
+            if (PetHomes.isHideaway(home.id()) && !Objects.equals(input.cost(), home.cost()))
+                throw new ApiException(409, "아지트 가격이 바뀌었어요. 다시 확인해 주세요.");
             jdbc.sql("INSERT INTO pet_owned_homes(user_id,home_id) VALUES (?,?)").param(uid).param(home.id()).update();
             jdbc.sql("INSERT INTO pet_point_ledger(user_id,event_key,amount) VALUES (?,?,?)")
                 .param(uid).param("home:" + home.id()).param(-home.cost()).update();
             jdbc.sql("UPDATE user_pets SET visit_points=visit_points-? WHERE user_id=?").param(home.cost()).param(uid).update();
+            if (PetHomes.isHideaway(home.id())) {
+                for (var starter : List.of(new Placed("rug", 230, 535), new Placed("lantern", 139, 323))) {
+                    jdbc.sql("INSERT INTO pet_furniture(user_id, item) VALUES (?, ?) ON CONFLICT DO NOTHING")
+                        .param(uid).param(starter.item()).update();
+                    jdbc.sql("INSERT INTO pet_decor(user_id, home_id, item, x, y) VALUES (?, ?, ?, ?, ?)")
+                        .param(uid).param(home.id()).param(starter.item()).param(starter.x()).param(starter.y()).update();
+                }
+            }
         }
         jdbc.sql("UPDATE user_pets SET home_id=? WHERE user_id=?").param(home.id()).param(uid).update();
+        return save(uid, p, 0);
+    }
+    public record PantryInput(String item, Integer revision) {}
+    @Transactional public View pantry(String uid, PantryInput in, boolean buy) {
+        var food = PetPantry.food(in == null ? null : in.item());
+        if (in.revision() == null || in.revision() < 0) throw ApiException.badRequest("가방을 다시 열어 주세요.");
+        var p = lock(uid, ZonedDateTime.now(clock));
+        int updated = jdbc.sql("UPDATE user_pets SET pantry_revision=pantry_revision+1 WHERE user_id=? AND pantry_revision=?")
+            .param(uid).param(in.revision()).update();
+        if (updated == 0) throw new ApiException(409, "가방이 바뀌었어요. 수량을 확인한 뒤 다시 골라 주세요.");
+        if (buy) {
+            int paid = jdbc.sql("UPDATE user_pets SET visit_points=visit_points-? WHERE user_id=? AND visit_points>=?")
+                .param(food.price()).param(uid).param(food.price()).update();
+            if (paid == 0) throw ApiException.badRequest("방문포인트가 부족해요.");
+            jdbc.sql("INSERT INTO pet_point_ledger(user_id,event_key,amount) VALUES (?,?,?)")
+                .param(uid).param("pantry:" + in.revision() + ":" + food.id()).param(-food.price()).update();
+            jdbc.sql("INSERT INTO pet_pantry(user_id,item,quantity) VALUES (?,?,1) ON CONFLICT(user_id,item) DO UPDATE SET quantity=pet_pantry.quantity+1")
+                .param(uid).param(food.id()).update();
+        } else {
+            int eaten = jdbc.sql("UPDATE pet_pantry SET quantity=quantity-1 WHERE user_id=? AND item=? AND quantity>0")
+                .param(uid).param(food.id()).update();
+            if (eaten == 0) throw ApiException.badRequest("가방에 이 음식이 없어요.");
+            var s = p.state();
+            p = new Pet(p.name(), new PetRules.State(s.food(), Math.min(720, s.xp() + food.xp()), s.date(), s.meals()));
+            writeCare(uid, PetRules.warm(readCare(uid).care()));
+            markTask(uid, s.date(), "snack");
+        }
         return save(uid, p, 0);
     }
     /** 오늘 간식을 줬는지: 포인트 장부의 0점짜리 표시 한 줄 (snack:날짜). 열을 늘리지 않고 하루 한 번을 지킨다 */

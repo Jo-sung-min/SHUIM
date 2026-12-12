@@ -21,7 +21,8 @@ vm.runInNewContext(stripTypeScriptTypes(`${helpers}\nclass TreeFixture { ${build
 function buildTrees() {
   const world = new context.TreeFixture(), texture = new THREE.Texture(), wood = new THREE.Texture();
   Object.assign(world, { root: new THREE.Group(), geometries: [], materials: [], textures: [], low: false, disposed: false,
-    rain: { setQuality() {} }, structures: { setQuality() {} }, water: { material: { uniforms: { uRainTaps: {}, uRippleLimit: {} } } }, reeds: {}, lastLampAt: {} });
+    rain: { setQuality() {} }, structures: { setQuality() {} }, noel: { setQuality(low) { this.low = low; } },
+    water: { material: { uniforms: { uRainTaps: {}, uRippleLimit: {} } } }, reeds: {}, lastLampAt: {} });
   world.willowStrands = world.buildWillows(texture, () => ({}), wood);
   return { world, texture, wood, cleanup() { for (const geometry of world.geometries) geometry.dispose(); for (const material of world.materials) material.dispose(); for (const owned of world.textures) owned.dispose(); texture.dispose(); wood.dispose(); } };
 }
@@ -57,6 +58,7 @@ test("adaptive quality keeps a complete crown on every tree and restores all fol
   const fixture = buildTrees(), { world } = fixture, geometry = world.willowStrands.geometry;
   const full = geometry.instanceCount;
   world.setQuality(true);
+  assert.equal(world.noel.low, true);
   assert.ok(geometry.instanceCount < full && geometry.instanceCount >= full * .75);
   assert.equal(geometry.instanceCount % layout.trees.length, 0, "no trees disappear when rendering fewer leaf clusters");
   const centers = geometry.getAttribute("aLeaf");
@@ -66,6 +68,7 @@ test("adaptive quality keeps a complete crown on every tree and restores all fol
     assert.ok(Math.min(...heights) < 5.2 && Math.max(...heights) > 6.5, "both shoulders and top survive low quality");
   }
   world.setQuality(false);
+  assert.equal(world.noel.low, false);
   assert.equal(geometry.instanceCount, full);
   fixture.cleanup();
 });

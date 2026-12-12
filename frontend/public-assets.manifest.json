@@ -249,6 +249,18 @@
       "contentType": "model/gltf-binary"
     },
     {
+      "key": "beach/models/willow-moon-arch-mobile-v1.glb",
+      "bytes": 432076,
+      "sha256": "1980ecb5da655b622d7803f39a80a6eb36e4460d1668607bca49664364ea03c2",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "beach/models/willow-path-lamp-mobile-v1.glb",
+      "bytes": 106412,
+      "sha256": "5e7f9c46bb48fee29ea1ebf8949468850d987904f620e0e9d751527e3a94adf1",
+      "contentType": "model/gltf-binary"
+    },
+    {
       "key": "beach/places/bamboo-v1.webp",
       "bytes": 127154,
       "sha256": "7e639ac0ca08974f7a086cd9ff4089c45c316287ddc6c2dafcf8d7baa4357381",
@@ -891,6 +903,72 @@
       "contentType": "image/webp"
     },
     {
+      "key": "garden/models/noel-boucle-chair-mobile-v1.glb",
+      "bytes": 170536,
+      "sha256": "c0a5b8896adf0bbe1ca90ae8d201bef1505e626e05870eed3a1bb34015141849",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/noel-chalet-mobile-v1.glb",
+      "bytes": 220736,
+      "sha256": "9b286c87ed9cc25e704fd37968da63b72dfaa747d8638c82985052be161fe150",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/noel-grand-fir-mobile-v1.glb",
+      "bytes": 296416,
+      "sha256": "225f058775c33a9668a4ff45f5ffd22f69c73708535d8c3cc7d0a55cacce9bf3",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/noel-lite-boucle-chair-mobile-v1.glb",
+      "bytes": 66200,
+      "sha256": "7507f99b7c1a821b5a8e0bc81e9aaf35f20d1c470e3098f1fcde2f000bb86bfa",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/noel-lite-chalet-mobile-v1.glb",
+      "bytes": 139456,
+      "sha256": "c097fbecd386c000ede32259f3621235660594777285f110a345e36869e3a94e",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/noel-lite-grand-fir-mobile-v1.glb",
+      "bytes": 185060,
+      "sha256": "5ee4a976f96d0907a069f44f946a4a312f00f9462759ea206f59ec96e974a4bf",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/noel-lite-sleigh-mobile-v1.glb",
+      "bytes": 160896,
+      "sha256": "21a04301b93c2797a40bf432a06f8708a17d31bd0baf9220695febef2cbbe80c",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/noel-lite-stag-mobile-v1.glb",
+      "bytes": 76996,
+      "sha256": "08faec56a5692b3df190d66e8183fae6b6f6e2fd80afd576b3bd776cc020ecf6",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/noel-sleigh-mobile-v1.glb",
+      "bytes": 220300,
+      "sha256": "0db3d3703f8beac1e0349864b513cd583a023388f563fd06bdbefc1438fb8615",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/noel-stag-mobile-v1.glb",
+      "bytes": 145848,
+      "sha256": "130d6cd28ea069b43ac602805337d439d052b1b216bc8b14a033a517ae00e5cf",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "garden/models/rock-spring-mobile-v1.glb",
+      "bytes": 861948,
+      "sha256": "f8d4264a4ad7d5338c3fddcdc8696a59355c1a7aef66e081fec94e8bc61b2c46",
+      "contentType": "model/gltf-binary"
+    },
+    {
       "key": "icon-192.png",
       "bytes": 6016,
       "sha256": "821e01299207e63ea0d2b136e13babca0b158408f91ff3fe64088cbcdde89da2",
@@ -1230,6 +1308,126 @@
       "key": "moru/moring/moring-worry-v2.webp",
       "bytes": 50800,
       "sha256": "e054384cff8a18b2348d79f3247771e7bee237c55c6495d9bd2e53056544a1a7",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/biscuit.webp",
+      "bytes": 3874,
+      "sha256": "97e873f37bfec718353e009671939e7f337ab3abeac9aa3cce2caf91981ff79d",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/coast.webp",
+      "bytes": 77868,
+      "sha256": "5b37b44bb097ed069d4667b550e39fe1d15474a00b5ab3e181cf0202cf43dd7d",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/encounter-egg.webp",
+      "bytes": 33400,
+      "sha256": "348c0f89fb6dbbc344a8388bf2949c75acf692c5c868a47f426824f836e6adeb",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/encounter-first-room.webp",
+      "bytes": 104628,
+      "sha256": "76c45957ab9be5b72d5a563736a12e09d5e19285deb0a854a9dc06f5c012c66f",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/encounter-home.webp",
+      "bytes": 55130,
+      "sha256": "052fc1761ea2aa7d557a94a368938d4d6a9219ab3fa0481b9842f9bdc42f9a19",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/encounter-incubator.webp",
+      "bytes": 81162,
+      "sha256": "78f4df2caf91fa3d5379919c52e53963fcdef91d8d8d177eeda27d01ce6f944b",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/encounter-meadow.webp",
+      "bytes": 69436,
+      "sha256": "b8fde15cef80b6ba667e36b36817c7c86b83cea06924183021160f5a78e98c84",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/encounter-window.webp",
+      "bytes": 64128,
+      "sha256": "18cc5e4fb92b3af91b3bd5aea7f1de517193b65a544c1f9cdf6e14f59d4489cb",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/riceball.webp",
+      "bytes": 3352,
+      "sha256": "70aafbae827279c1aa40479b9756c60556f090d13d4a63078ea7ccad5d9f1d3d",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/soup.webp",
+      "bytes": 3400,
+      "sha256": "b52374bd286fd1f8d488879a0ce6614abf745404a612673be09c04d102e14ff8",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/summit.webp",
+      "bytes": 70550,
+      "sha256": "7904b60c71d532c02673d85daa102b395352da9b460a97a3f2854b2ed95e981a",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "pet-refuge/sweetpotato.webp",
+      "bytes": 3706,
+      "sha256": "8c7b85ca4f46ae218c1e06cf6d5210f1802e01f906ba2ee765e8731cdec6a35d",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "seahideout/models/beacon-mobile-v1.glb",
+      "bytes": 125712,
+      "sha256": "67c1fedf5896df0ae69731f3e25f6b57865b92640b13dcd23ade1a8bba32bbc8",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "seahideout/models/bear-mobile-v1.glb",
+      "bytes": 247812,
+      "sha256": "1efab4a817a5ca6d37050ccb9d7799010d1a828de5547e6a5173d9d0de95f94f",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "seahideout/models/lantern-mobile-v1.glb",
+      "bytes": 158748,
+      "sha256": "9b23baf28bb27c1a38a808f437d049ea39f0dab858453b9f8a867f78d79fcfab",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "seahideout/models/pillow-nest-mobile-v1.glb",
+      "bytes": 323884,
+      "sha256": "171a9a6d29a83dea42e80c453487bf6caaf40a87a0015766077b292ee25f8dcd",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "seahideout/models/quilt-mobile-v1.glb",
+      "bytes": 517740,
+      "sha256": "b8cf98845934c9b1961a72a02724f2491fe1a22500fa3a8922b4dbb4bd8e14d8",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "seahideout/models/reef-mobile-v1.glb",
+      "bytes": 154784,
+      "sha256": "039b945736b48da5a6dc3266ce6b962bd6fc9d9c776d8b29ef3905d152f31a17",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "seahideout/models/stove-mobile-v1.glb",
+      "bytes": 143708,
+      "sha256": "abbed70e4cfe92f89afcc43f6c47358d29f5bffd30113a57bf7930d9e10748d4",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "seahideout/window.webp",
+      "bytes": 153418,
+      "sha256": "daebee0bd18b2b964ef59d42199f69f235598b261d95a38bd9c9cf627db0cf1f",
       "contentType": "image/webp"
     },
     {

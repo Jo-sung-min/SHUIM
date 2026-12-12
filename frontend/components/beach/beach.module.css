@@ -1,6 +1,28 @@
 /* Keep these styles with the route even when Next reuses the lazy 3D scene across maps. */
 @import "./BeachMenu.module.css";
 @import "./OrbFound.module.css";
+@import "./StarlightGarden.module.css";
+
+.entrance {
+  position:fixed; inset:0; z-index:20; overflow:auto;
+  background:#234753 center / cover no-repeat; color:#fff; text-align:center;
+}
+.entrance > div {
+  display:flex; flex-direction:column; align-items:center; justify-content:flex-end;
+  box-sizing:border-box; min-height:100%; padding:32px 20px calc(8dvh + env(safe-area-inset-bottom));
+  background:linear-gradient(180deg, #102a340a, #09283142 35%, #06242edb 78%, #05202a);
+}
+.entrance h1 { margin:0; color:inherit; font-size:clamp(32px,5vw,44px); letter-spacing:-.04em; text-shadow:0 2px 12px #05202a66; }
+.entrance p { margin:8px 0 24px; font-size:14px; line-height:1.6; text-wrap:balance; text-shadow:0 1px 6px #05202a; }
+.entrance button, .entrance a {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:48px; border-radius:999px; font:inherit; font-weight:600; cursor:pointer;
+}
+.entrance button { width:min(100%,290px); border:0; background:#fff9ea; color:#163f43; }
+.entrance button:disabled { opacity:.8; cursor:wait; }
+.entrance a { margin-top:6px; padding:0 14px; color:inherit; font-size:14px; text-decoration:none; }
+.entrance button svg { width:20px; height:20px; }
+.entrance a svg { width:16px; height:16px; }
 
 /* Clear glass reveals the scenery; label contrast follows the scene's deep night. */
 .root {

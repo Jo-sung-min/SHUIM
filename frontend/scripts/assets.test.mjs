@@ -46,7 +46,7 @@ test("public media defaults to the verified CDN and supports an optional replace
 test("garden and cloud spa art use the CDN for desktop, mobile and map cards", () => {
   for (const base of [CDN, "https://media.example.com/static"]) {
     const { assetUrl, assetCssUrl } = assetsFor(base);
-    for (const path of [...MAP_TEXTURES, "/cloudspa/art/city-nw-card-v2.webp"]) {
+    for (const path of [...MAP_TEXTURES, "/cloudspa/art/city-nw-card-v2.webp", "/garden/models/noel-boucle-chair-mobile-v1.glb", "/garden/models/noel-grand-fir-mobile-v1.glb"]) {
       assert.equal(assetUrl(path), `${base}${path}`);
       assert.equal(assetCssUrl(path), `url("${base}${path}")`);
     }

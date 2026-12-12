@@ -36,6 +36,78 @@ class PetPostgresTest {
         if (jdbc != null && schema.matches("moru_test_[a-f0-9]{32}")) jdbc.sql("DROP SCHEMA " + schema + " CASCADE").update();
     }
     PetService.View write() { return tx.execute(s -> pets.journal(uid, new PetService.JournalInput(date, full))); }
+    private PetService.View encounter(String stage) {
+        return tx.execute(s -> pets.encounter(uid, new PetService.EncounterInput(stage)));
+    }
+    @Test void firstMeetingResumesAcrossRequestsAndGrantsTheRoomOnlyOnce() throws Exception {
+        var first = tx.execute(s -> pets.get(uid));
+        assertEquals("window", first.encounterStage());
+        assertFalse(first.ownedHomes().contains(11));
+        assertEquals(400, assertThrows(kr.co.shuim.config.ApiException.class, () -> encounter(null)).status());
+        assertEquals(400, assertThrows(kr.co.shuim.config.ApiException.class, () -> encounter("missing")).status());
+        assertEquals(409, assertThrows(kr.co.shuim.config.ApiException.class, () -> encounter("hatch")).status());
+        for (var stage : List.of("path", "egg", "home", "incubator", "hatch")) {
+            assertEquals(stage, encounter(stage).encounterStage());
+            assertEquals(stage, encounter("window").encounterStage());
+            assertEquals(stage, tx.execute(s -> pets.get(uid)).encounterStage());
+        }
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var requests = pool.invokeAll(List.<java.util.concurrent.Callable<PetService.View>>of(
+                () -> encounter("complete"), () -> encounter("complete")));
+            for (var request : requests) {
+                var result = request.get();
+                assertEquals("complete", result.encounterStage());
+                assertEquals(11, result.homeId());
+                assertEquals(List.of(0, 11), result.ownedHomes());
+                assertEquals(first.points(), result.points());
+                assertEquals(first.food(), result.food());
+                assertEquals(first.xp(), result.xp());
+                assertEquals(0, result.reward());
+            }
+        }
+        tx.execute(s -> pets.home(uid, new PetService.HomeInput(0)));
+        assertEquals(0, encounter("complete").homeId());
+        assertEquals(0, encounter("egg").homeId());
+        assertEquals(11, tx.execute(s -> pets.home(uid, new PetService.HomeInput(11))).homeId());
+        String other = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO users(id,nick,role,is_anonymous) VALUES (?,'other','user',false)").param(other).update();
+        var otherPet = tx.execute(s -> pets.get(other));
+        assertEquals("window", otherPet.encounterStage());
+        assertEquals(List.of(0), otherPet.ownedHomes());
+    }
+    @Test void buyingEatingAndRetryingUseTheSamePrivateBagAndWallet() {
+        var start = tx.execute(s -> pets.get(uid));
+        var buy = new PetService.PantryInput("riceball", start.pantryRevision());
+        var bought = tx.execute(s -> pets.pantry(uid, buy, true));
+        assertEquals(start.points() - 3, bought.points());
+        assertEquals(1, bought.pantry().get("riceball"));
+        assertThrows(kr.co.shuim.config.ApiException.class, () -> tx.execute(s -> pets.pantry(uid, buy, true)));
+        var eat = new PetService.PantryInput("riceball", bought.pantryRevision());
+        var eaten = tx.execute(s -> pets.pantry(uid, eat, false));
+        assertTrue(eaten.pantry().isEmpty());
+        assertEquals(bought.xp() + 2, eaten.xp());
+        assertThrows(kr.co.shuim.config.ApiException.class, () -> tx.execute(s -> pets.pantry(uid, eat, false)));
+        jdbc.sql("UPDATE user_pets SET visit_points=0 WHERE user_id=?").param(uid).update();
+        var empty = new PetService.PantryInput("riceball", eaten.pantryRevision());
+        assertThrows(kr.co.shuim.config.ApiException.class, () -> tx.execute(s -> pets.pantry(uid, empty, false)));
+        assertThrows(kr.co.shuim.config.ApiException.class, () -> tx.execute(s -> pets.pantry(uid, empty, true)));
+        assertEquals(eaten.pantryRevision(), tx.execute(s -> pets.get(uid)).pantryRevision());
+    }
+    @Test void cliffFurnitureIsSeededOnceAndSavedIndependently() {
+        tx.execute(s -> pets.get(uid));
+        jdbc.sql("UPDATE user_pets SET visit_points=35 WHERE user_id=?").param(uid).update();
+        var coast = tx.execute(s -> pets.home(uid, new PetService.HomeInput(9, 0)));
+        assertEquals(35, coast.points());
+        assertEquals(2, coast.placed().size());
+        tx.execute(s -> pets.decorate(uid, new PetService.DecorInput("rug", 121, 452, false)));
+        assertThrows(kr.co.shuim.config.ApiException.class, () -> tx.execute(s -> pets.home(uid, new PetService.HomeInput(10, 0))));
+        var summit = tx.execute(s -> pets.home(uid, new PetService.HomeInput(10, 35)));
+        assertEquals(0, summit.points());
+        assertThrows(kr.co.shuim.config.ApiException.class, () -> tx.execute(s -> pets.decorate(uid, new PetService.DecorInput("rug", 200, 430, false, 9))));
+        assertTrue(summit.placed().contains(new PetService.Placed("rug", 230, 535)));
+        var back = tx.execute(s -> pets.home(uid, new PetService.HomeInput(9, 0)));
+        assertTrue(back.placed().contains(new PetService.Placed("rug", 121, 452)));
+    }
     @Test void changingAppearancePreservesProgressAndIsIdempotent() {
         var before = tx.execute(s -> pets.get(uid));
         var changed = tx.execute(s -> pets.appearance(uid, new PetService.AppearanceInput("noa")));
@@ -319,7 +391,7 @@ class PetPostgresTest {
         assertEquals(PetDecor.MAX_PER_HOME, put(ids.get(0), 300, 500).placed().size());
     }
     /** V47 의 자리 다섯에 놓아 둔 가구는 V49 에서 그 자리의 가운데로 옮겨 적힌다 */
-    @Test void slotPlacementsMoveToStagePositions() {
+    @Test void oldRoomsKeepTheirPlacementsAndSkipTheFirstMeeting() {
         String old = "moru_old_" + UUID.randomUUID().toString().replace("-", "");
         var ds = new DriverManagerDataSource(System.getenv("SOROW_TEST_DATABASE_URL") + "?currentSchema=" + old, "sorow_test", "");
         try {
@@ -327,10 +399,16 @@ class PetPostgresTest {
             var db = JdbcClient.create(ds);
             String oldUser = UUID.randomUUID().toString(); // 마이그레이션의 예시 글이 u1 같은 id 를 이미 쓴다
             db.sql("INSERT INTO users(id,nick,role,is_anonymous) VALUES (?,?,?,false)").param(oldUser).param("old").param("user").update();
+            db.sql("INSERT INTO user_pets(user_id, meal_date, home_id, xp) VALUES (?, CURRENT_DATE, 2, 0)").param(oldUser).update();
+            db.sql("INSERT INTO pet_owned_homes(user_id, home_id) VALUES (?, 2)").param(oldUser).update();
             for (var item : List.of("frame", "heart", "ivy")) db.sql("INSERT INTO pet_furniture(user_id,item) VALUES (?,?)").param(oldUser).param(item).update();
             for (var row : List.of(List.of("0", "wallL", "frame"), List.of("0", "bedL", "heart"), List.of("2", "hang", "ivy")))
                 db.sql("INSERT INTO pet_decor(user_id,home_id,slot,item) VALUES (?,?,?,?)").param(oldUser).param(Integer.parseInt(row.get(0))).param(row.get(1)).param(row.get(2)).update();
             Flyway.configure().dataSource(ds).schemas(old).defaultSchema(old).locations("classpath:db/migration").load().migrate();
+            var upgraded = db.sql("SELECT encounter_stage, home_id, xp FROM user_pets WHERE user_id=?")
+                .param(oldUser).query((rs, i) -> List.of(rs.getString(1), rs.getString(2), rs.getString(3))).single();
+            assertEquals(List.of("complete", "2", "0"), upgraded);
+            assertEquals(List.of(2), db.sql("SELECT home_id FROM pet_owned_homes WHERE user_id=?").param(oldUser).query(Integer.class).list());
             var rows = db.sql("SELECT home_id, item, x, y FROM pet_decor ORDER BY home_id, item")
                 .query((rs, i) -> rs.getInt("home_id") + ":" + rs.getString("item") + "@" + rs.getInt("x") + "," + rs.getInt("y")).list();
             assertEquals(List.of("0:frame@100,300", "0:heart@136,493", "2:ivy@300,260"), rows);

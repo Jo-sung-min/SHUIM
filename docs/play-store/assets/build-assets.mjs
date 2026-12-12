@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { writeAndroidLauncherIcons } from "./android-launcher-icons.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const frontend = path.resolve(here, "../../../frontend");
@@ -17,7 +18,9 @@ const faviconMask = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="
 await sharp(path.join(brand, "half-mask-48-v1.png")).ensureAlpha()
   .composite([{ input: faviconMask, blend: "dest-in" }])
   .png({ compressionLevel: 9 }).toFile(path.join(brand, "favicon-rounded-v2.png"));
-await resizeIcon(512).ensureAlpha().png({compressionLevel:9}).toFile(path.join(here, "store-icon-512.png"));
+const storeIcon = await resizeIcon(512).ensureAlpha().png({compressionLevel:9}).toBuffer();
+await writeFile(path.join(here, "store-icon-512.png"), storeIcon);
+await writeAndroidLauncherIcons(sharp, storeIcon, path.resolve(here, "../../../android/app/src/main/res"));
 
 const art = path.join(here, "feature-background.jpg");
 const overlay = await readFile(path.join(here, "feature-graphic.svg"));

@@ -19,6 +19,7 @@ import type { BambooNote } from "./bamboo-notes";
 import { buildBambooPavilions, type BambooPavilionSet } from "./bamboo-pavilions";
 import { BAMBOO_PHOTO_LIGHTS, buildBambooPhotoSpots } from "./bamboo-photo-spots";
 import { buildBambooSecretGarden, SECRET_GARDEN_LIGHTS } from "./bamboo-secret-garden";
+import { buildBambooStarlightPortal } from "./bamboo-starlight-portal";
 
 export interface BambooWalker { x: number; z: number; moving: boolean }
 
@@ -242,6 +243,7 @@ function groundMaskTexture(): THREE.Texture {
   const strokeLines = (width: number, alpha: number) => {
     ctx.strokeStyle = "#f00"; ctx.globalAlpha = alpha; ctx.lineWidth = width;
     for (const line of TRAIL_POLYLINES) {
+      if (line.id === "starlight") continue; // Unmarked leaf litter behind the pavilion.
       ctx.beginPath();
       line.points.forEach(([x, z], index) => index ? ctx.lineTo(x, z) : ctx.moveTo(x, z));
       if (line.closed) ctx.closePath();
@@ -263,6 +265,7 @@ function groundMaskTexture(): THREE.Texture {
   const rand = seededRandom(17);
   ctx.fillStyle = "#0f0"; ctx.globalAlpha = 1;
   for (const line of TRAIL_POLYLINES) {
+    if (line.id === "starlight") continue;
     const pts = line.points, count = line.closed ? pts.length : pts.length - 1;
     let travelled = 0, nextAt = 0.6;
     for (let i = 0; i < count; i++) {
@@ -406,6 +409,7 @@ export class BambooWorld {
   private readonly guestbook: ReturnType<typeof buildBambooGuestbook>;
   private readonly photoSpots: ReturnType<typeof buildBambooPhotoSpots>;
   private readonly secretGarden: ReturnType<typeof buildBambooSecretGarden>;
+  private readonly starlight: ReturnType<typeof buildBambooStarlightPortal>;
   private readonly pavilions: BambooPavilionSet;
   private readonly lanternPoints: { x: number; y: number; z: number; color?: number; strength?: number }[];
   private readonly materials: THREE.Material[] = [];
@@ -515,6 +519,7 @@ export class BambooWorld {
     });
     this.materials.push(brushMaterial);
     this.brush = this.buildBrush(brushMaterial);
+    this.starlight = buildBambooStarlightPortal(this.root, this.time, this.light.uNight, this.groundAt, mobile);
 
     // Keep the paper lanterns and halos on their posts. Bias their two existing
     // light samples inward so seated visitors share a soft pool of light.
@@ -805,6 +810,9 @@ export class BambooWorld {
     this.groundTextures.update();
     this.time.value = time;
     const position = camera.getWorldPosition(new THREE.Vector3());
+    const wasVisible = this.starlight.visible;
+    this.starlight.update(position, walker);
+    if (wasVisible !== this.starlight.visible) this.lastLampAt.t = -Infinity;
     for (const chunk of this.chunks) {
       const reach = Math.hypot(chunk.cx - position.x, chunk.cz - position.z) - chunk.radius;
       chunk.stalks.visible = reach < STALK_RADIUS;
@@ -823,7 +831,8 @@ export class BambooWorld {
     const moved = Math.hypot(x - this.lastLampAt.x, z - this.lastLampAt.z);
     if (!(moved < 0.9) || time - this.lastLampAt.t > 1.2) {
       this.lastLampAt = { x, z, t: time };
-      const candidates = insideSecretGarden(x, z) ? [...this.lanternPoints, ...SECRET_GARDEN_LIGHTS] : this.lanternPoints;
+      const candidates = this.starlight.visible ? [...this.lanternPoints, ...this.starlight.lights]
+        : insideSecretGarden(x, z) ? [...this.lanternPoints, ...SECRET_GARDEN_LIGHTS] : this.lanternPoints;
       const nearest = candidates.map((point) => ({ point, d: Math.hypot(point.x - x, point.z - z) })).sort((a, b) => a.d - b.d);
       const active = this.low ? 2 : 4;
       for (let i = 0; i < 4; i++) {
@@ -842,6 +851,7 @@ export class BambooWorld {
     if (this.disposed || this.low === low) return;
     this.low = low;
     this.secretGarden.setQuality(low);
+    this.starlight.setQuality(low);
     this.leafRadius = low ? LEAF_RADIUS.low : LEAF_RADIUS.high;
     for (const chunk of this.chunks) {
       chunk.stalks.geometry.instanceCount = low ? chunk.groveStalks + Math.ceil((chunk.stalkCount - chunk.groveStalks) * 0.55) : chunk.stalkCount;
@@ -871,6 +881,7 @@ export class BambooWorld {
     this.guestbook.dispose();
     this.photoSpots.dispose();
     this.secretGarden.dispose();
+    this.starlight.dispose();
     this.pavilions.dispose();
     this.root.removeFromParent();
     this.root.traverse((object) => { if (object instanceof THREE.InstancedMesh) object.dispose(); });

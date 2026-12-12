@@ -3,6 +3,7 @@ import { stripTypeScriptTypes } from "node:module";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { HIDEOUT_SEATS } from "../lib/beach/sea-hideout-layout.ts";
 
 const typed = await readFile(new URL("../lib/beach/net.ts", import.meta.url), "utf8");
 const source = stripTypeScriptTypes(typed).replace(/\bexport\s+(?=(?:async\s+)?function\b|const\b|class\b)/g, "");
@@ -35,6 +36,43 @@ test("resume entry carries scoped ticket and ordering fence and accepts the serv
   assert.deepEqual(JSON.parse(sent.options.body), { communityId: "ours", character: "male", mapId: "uyuni", resumeTicket: "previous-visit", sequence: 50 });
   assert.equal(entered.resumed, true); assert.equal(entered.sequence, 51);
   assert.deepEqual(JSON.parse(JSON.stringify(entered.selfRest)), rest);
+});
+
+test("all four blanket spots keep their own two positions and facing on entry, sit and rounded peer ticks", async () => {
+  for (const id of ["window-bench", "daybed", "quilt", "hearth"]) {
+    const spotId = `seahideout-${id}`;
+    const seats = HIDEOUT_SEATS.filter(seat => seat.spotId === spotId);
+    assert.deepEqual(seats.map(s => s.slot), [0, 1]);
+    for (const { slot, x, z, yaw } of seats) {
+      const claim = { pose: "sitting", spotId, slot, x, z, yaw };
+      const peer = { ...claim, pid: "other" };
+      for (const key of ["x", "z", "yaw"]) peer[key] = Math.round(peer[key] * 100) / 100;
+      const api = setup(async url => response(url.endsWith("/rest") ? claim
+        : { mapId: "seahideout", selfRest: claim, players: [peer], pavilionEnabled: true, bedEnabled: true }));
+      const entered = await api.enterBeach("ours", undefined, "seahideout");
+      assert.equal(entered.pavilionEnabled, true); assert.equal(entered.bedEnabled, false);
+      assert.equal(entered.selfRest.slot, slot);
+      assert.equal((await api.setBeachRest("visit", "sit", spotId)).slot, slot);
+      const tick = await api.tickBeach({ ticket: "visit" });
+      assert.equal(tick.players[0].spotId, spotId); assert.equal(tick.players[0].slot, slot);
+      assert.equal(tick.selfRest.spotId, spotId);
+    }
+  }
+});
+
+test("hideout seats reject invalid poses, wrong seat coordinates, unsupported spots and other maps", async () => {
+  const { x, z, yaw, spotId, slot } = HIDEOUT_SEATS.find(s => s.spotId === "seahideout-hearth");
+  const claim = { pose: "sitting", spotId, slot, x, z, yaw };
+  for (const change of [{ pose: "lying" }, { x: x + .05 }, { z: z - .05 }, { yaw: yaw + .05 },
+    { slot: 1 }, { slot: 2 }, { slot: -1 }, { spotId: "seahideout-daybed" }, { spotId: "seahideout-unknown" }]) {
+    const bad = { ...claim, ...change };
+    await assert.rejects(setup(async () => response(bad)).setBeachRest("visit", "sit", bad.spotId), /쉴 자리/);
+    await assert.rejects(setup(async () => response({ players: [bad] })).tickBeach({ ticket: "visit" }), /함께 쉬는 자리/);
+  }
+  for (const [mapId, selfRest] of [["garden", claim], ["seahideout", { ...claim, spotId: "fire-benches" }]]) {
+    const api = setup(async () => response({ mapId, selfRest }));
+    await assert.rejects(api.enterBeach("ours", undefined, mapId), /머물던 자리/);
+  }
 });
 
 test("invalid ordering acknowledgements and unconfirmed rest data are rejected", async () => {

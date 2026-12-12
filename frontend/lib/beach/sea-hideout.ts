@@ -2,10 +2,57 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type { Daylight } from "./daylight";
+import type { PavilionSeat } from "./bamboo-trail";
+import { HideoutBlankets } from "./sea-hideout-blankets";
+import { HIDEOUT_FIRE } from "./sea-hideout-layout";
+import { HideoutCampfire } from "./sea-hideout-fire";
 import { HideoutWater } from "./sea-hideout-water";
+import { buildPillowFort } from "./sea-hideout-fort";
 
 type Point = [number, number, number];
 type Size = [number, number, number];
+
+// All the small halos share a single additive draw, with the real room and
+// curtains still testing against their depth. No fullscreen bloom pass.
+function lightHalos(lights: { point: Point; size: number; color: number }[]) {
+  const parts = lights.map(({ point, size, color }) => {
+    const g = new THREE.PlaneGeometry(size,size);
+    const center = new Float32Array(12), tint = new Float32Array(12);
+    const c = new THREE.Color(color);
+    for (let i = 0; i < 4; i++) {
+      center.set(point, i*3); c.toArray(tint,i*3);
+    }
+    g.setAttribute("center",new THREE.BufferAttribute(center,3));
+    g.setAttribute("tint",new THREE.BufferAttribute(tint,3));
+    return g;
+  });
+  const halos = new THREE.Mesh(mergeGeometries(parts), new THREE.ShaderMaterial({
+    vertexShader: `
+      attribute vec3 center, tint;
+      varying vec2 vUv;
+      varying vec3 lightColor;
+      void main() {
+        vec4 p = viewMatrix*vec4(center,1.);
+        p.xy += position.xy;
+        gl_Position = projectionMatrix*p;
+        vUv = uv*2.-1.;
+        lightColor = tint;
+      }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 lightColor;
+      void main() {
+        float d = length(vUv);
+        float halo = max(0., 1.-d);
+        gl_FragColor = vec4(lightColor, .64*pow(halo,3.)+.50*pow(halo,10.));
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+  }));
+  for (const part of parts) part.dispose();
+  halos.frustumCulled = false;
+  halos.raycast = () => {};
+  return halos;
+}
 
 function grainTexture(stone: boolean) {
   const w = 256, h = 128, pixels = new Uint8Array(w * h * 4);
@@ -28,13 +75,16 @@ function grainTexture(stone: boolean) {
 }
 
 export class SeaHideoutWorld {
+  private readonly blankets: HideoutBlankets;
+  private readonly campfire: HideoutCampfire;
   private readonly water: HideoutWater;
-  private readonly skyLight = new THREE.HemisphereLight(0xd4e4e6, 0x57505a, 1.1);
+  private readonly skyLight = new THREE.HemisphereLight(0xc8e3ff, 0xa07089, 1.1);
   private readonly sun = new THREE.DirectionalLight(0xffe9cb, 1.2);
   private readonly hearth = new THREE.PointLight(0xffa453, 20, 8, 2);
 
   constructor(scene: THREE.Scene) {
     this.water = new HideoutWater(scene);
+    this.campfire = new HideoutCampfire(scene, HIDEOUT_FIRE.x, HIDEOUT_FIRE.z);
     scene.add(this.skyLight, this.sun, this.hearth);
     this.sun.position.set(-25, 40, -16);
     this.hearth.position.set(1.1, 1.15, -1.45);
@@ -55,6 +105,7 @@ export class SeaHideoutWorld {
       const batch = batches.get(mat);
       if (batch) batch.push(g); else batches.set(mat, [g]);
       if (geometry !== g) geometry.dispose();
+      return g;
     }
     const box = (at: Point, size: Size, color: number, mat: THREE.Material = wood, rotation?: Point) =>
       place(new THREE.BoxGeometry(), mat, color, at, size, rotation);
@@ -90,37 +141,9 @@ export class SeaHideoutWorld {
       place(new THREE.TorusGeometry(.09*s,.016*s,5,14), plain,0x4f4133,[x,y+.61*s,z],[1,1,1]);
     }
 
-    // Windward strata, a broken sea arch and a distant beacon frame the small north window.
+    // The tall, detailed reef meshes are loaded separately. Keep the cliff
+    // beneath the room and the walkway solid even if an asset fails to load.
     const slate = [0x535f64,0x657072,0x454f58,0x798180,0x5e6a6c];
-    for (const [x,z,w,h,d] of [[-19,-30,6,11,5],[-10,-31,4,9,4],[-32,-45,7,16,6],
-      [13,-66,8,11,6],[31,-54,5,13,5],[48,-19,7,12,6],[42,26,9,18,9],
-      [31,36,7,12,8],[-48,-18,13,22,11],[70,59,18,24,12],[-77,-76,21,26,15]]) {
-      // Continuous fractured basalt face. The rings share edges from the surf to the grassy cap.
-      const sides=11, layers=8, vertices: number[] = [], uvs: number[] = [];
-      const radii=Array.from({length:sides},()=>.82+.29*random());
-      const outline=(k: number, j: number): Point => {
-        const t=j/layers, a=2*Math.PI*k/sides, variation=radii[k]*(1-.43*t+.07*Math.sin(j*1.65+k));
-        return [x+Math.cos(a)*w*variation+1.1*t,
-          -5+h*t+(j===0?0:.51*Math.sin(k*2.8+x+j*.16)),z+Math.sin(a)*d*variation+.55*t];
-      };
-      for(let j=0;j<layers;j++) for(let k=0;k<sides;k++) {
-        const next=(k+1)%sides, a=outline(k,j), b=outline(next,j), c=outline(k,j+1), e=outline(next,j+1);
-        vertices.push(...a,...c,...b,...b,...c,...e);
-        uvs.push(k/sides,j*.28,k/sides,(j+1)*.28,(k+1)/sides,j*.28,
-          (k+1)/sides,j*.28,k/sides,(j+1)*.28,(k+1)/sides,(j+1)*.28);
-      }
-      const face=new THREE.BufferGeometry();
-      face.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
-      face.setAttribute("uv",new THREE.Float32BufferAttribute(uvs,2)); face.computeVertexNormals();
-      place(face,stone,0x929591,[0,0,0],[1,1,1]);
-      rock(x+1.1,-5+h-.44,z+.55,w*.65,1.12,d*.67,0x7c876a);
-      for (let i=0; i<3; i++) rock(x+w*(random()-.5)*2,-4.3,z+d*(random()-.5)*2,w*.55,1.3,d*.7,0x697675);
-    }
-    rock(-14.5,2.4,-31,6.1,2.1,3.5,0x818a85);
-    cylinder([14,8.1,-66],.5,.81,4.8,0xd3c7a8);
-    cylinder([14,9.0,-66],.57,.61,.9,0x8b4838);
-    cylinder([14,10.75,-66],.58,.58,.65,0xffdd9d,ember);
-    cylinder([14,11.24,-66],.1,.84,.34,0x44535a);
     // The sheer cliff continues under the floor, but never fills the window or the entry tunnel.
     for (let i=0; i<20; i++) {
       const x=-39+i*2.55;
@@ -131,15 +154,30 @@ export class SeaHideoutWorld {
     }
     // A tall spur hides the door until the walkway bends behind it.
     for (let i=0; i<4; i++) rock(9.3, -2+i*1.6, .5, 2.8-.2*i, 2.8, 4.8-.3*i,slate[i]);
-    for (let i=0; i<12; i++) {
-      const z=-20+i*2;
-      rock(10.2,-3.6,z,2.7,3.2,3.1,slate[i%5]);
+    for (let i=0; i<9; i++) {
+      const z=-13+i*2;
+      rock(10.2,-4.5,z,2.4,1.92,2.6,slate[i%5]);
     }
 
     const planks = [0xb89570,0xc5a27b,0xa78165,0xb49274,0x9d795c];
     const timber=0x694e3e;
     // Raised, rope-lined catwalk; each board and timber is batched once.
-    for (let i=0; i<45; i++) box([14,-.1,-9.8+i*.415],[3.8,.19,.4],planks[i%5]);
+    const pierLamps = [[15.78,-6.2],[12.22,-2],[15.78,.8],[12.22,1.9],[15.78,4.3],[15.78,8.55],[9.6,8.55],[6.35,8.55]];
+    // Bake warm spill at the plank vertices. The pier needs no extra point lights.
+    for (let i=0; i<45; i++) {
+      const g = new THREE.BoxGeometry(1,1,1,10,1,1);
+      const z = -9.8+i*.415;
+      const placed = place(g,wood,planks[i%5],[14,-.1,z],[3.8,.19,.4]);
+      const { position, color } = placed.attributes;
+      for (let j = 0; j < position.count; j++) {
+        let spill = 0;
+        for (const [x,lz] of pierLamps) {
+          const distance = (x-position.getX(j))**2 + (lz-position.getZ(j))**2;
+          spill += 1 / (1+distance*.56)**2;
+        }
+        color.setXYZ(j, color.getX(j)*(1+7*spill), color.getY(j)*(1+3*spill), color.getZ(j)*(1+.7*spill));
+      }
+    }
     for (let i=0; i<15; i++) box([6.45+i*.395,-.1,7.21],[.38,.19,2.82],planks[i%5]);
     box([7.63,-.12,5.76],[2.75,.24,3.0],0x92705b);
     for (let i=0; i<9; i++) box([4.08+i*.37,-.095,4.91],[.36,.19,2.65],planks[i%5]);
@@ -156,17 +194,18 @@ export class SeaHideoutWorld {
     rail([-9.7,-6.2,-2.7,.8,4.3,8.55].map(z=>[15.78,0,z]));
     rail([[15.78,0,8.55],[12.7,0,8.55],[9.6,0,8.55],[6.35,0,8.55]]);
     rail([[12.22,0,-9.7],[12.22,0,-5.8],[12.22,0,-2.0],[12.22,0,1.9],[12.22,0,5.8]]);
-    for(const [x,z] of [[15.78,-6.2],[15.78,4.3],[9.6,8.55],[5.25,5.97]]) lamp(x,1.17,z,.73);
+    for(const [x,z] of pierLamps) lamp(x,1.15,z,.88);
     for (const z of [-8,-3,2,7.5]) {
       line([15.4,-4.7,z],[15.4,-.12,z],.15,timber); line([12,-3.4,z],[15.4,-.15,z],.11,timber);
     }
 
     // The room is a true hollow shell. Four pieces of rock leave the only sea-facing aperture open.
     for (let i=0;i<25;i++) box([-1.03,-.085,-3.30+i*.404],[11.15,.17,.393],planks[(i*3)%5]);
-    box([-5.30,1.6,-3.43],[2.54,3.5,.78],0x746b63,stone);
-    box([1.68,1.6,-3.43],[5.88,3.5,.78],0x736961,stone);
-    box([-2.65,.425,-3.43],[2.80,.85,.78],0x8c7d69,stone);
-    box([-2.65,2.94,-3.43],[2.80,1.30,.78],0x6c6560,stone);
+    // Low sill and a shallow reveal so the two seats also see the nearer waves.
+    box([-5.93,1.6,-3.31],[1.28,3.5,.54],0x746b63,stone);
+    box([2.26,1.6,-3.31],[4.68,3.5,.54],0x736961,stone);
+    box([-2.68,.10,-3.31],[5.26,.20,.54],0x8c7d69,stone);
+    box([-2.68,3.08,-3.31],[5.26,.58,.54],0x6c6560,stone);
     box([-6.58,1.52,1.62],[.46,3.5,10.42],0x807064,stone);
     box([-1.05,1.52,6.60],[11.35,3.5,.52],0x73665e,stone);
     box([4.51,1.52,.03],[.52,3.5,6.92],0x72695f,stone);
@@ -181,94 +220,69 @@ export class SeaHideoutWorld {
         line([x,2.42,z],[x+dx,2.9,z],.105,timber);
       }
     }
-    for (const x of [-4.03,-1.25]) box([x,1.58,-2.98],[.13,1.64,.22],0x84694e);
-    for (const y of [.85,2.31]) box([-2.64,y,-3.02],[2.98,.15,.36],0x8e6d50);
-    box([-2.64,.83,-2.84],[3.22,.16,.73],0xc09b6d);
-    // Shallow shale courses merge into the cliff. Leave clear reveals around the opening.
-    for(let row=0;row<10;row++) {
-      let left=-6.44;
-      while(left<4.27) {
-        const width=Math.min(4.27-left,.72+random()*.92);
-        const y=.15+row*.318, right=left+width;
-        if ((y<.59 || y>2.60 || right < -4.17 || left > -1.09) && width>.20) {
-          rock(left+width/2,y,-3.08,width*.65,.23+random()*.07,.14+random()*.09,
-            [0x89847b,0x81796d,0x948776,0x776f68][Math.floor(random()*4)]);
-        }
-        left=right;
+    this.blankets = new HideoutBlankets(scene, buildPillowFort(scene));
+    for (const x of [-5.3,-.08]) box([x,1.52,-2.99],[.18,2.79,.29],timber);
+    box([-2.7,.21,-2.98],[5.39,.11,.65],0x98523f);
+    // The seat surface lines up with the two shared sitting poses at y=.55.
+    soft([-2.7,.19,-1.11],[3.30,.34,1.59],0x855068);
+    soft([-2.7,.38,-.94],[3.22,.22,1.03],0xeeb2a0);
+    soft([-2.7,.154,-2.22],[3.93,.24,1.76],0xc3747e);
+    soft([-5.49,.27,2.31],[1.51,.51,3.97],0xc27675);
+    soft([-5.49,.58,2.31],[1.53,.21,3.92],0xe9cea8);
+
+    const glows: { point: Point; size: number; color: number }[] = [];
+    for (const [x,z] of pierLamps) glows.push({point:[x,1.38,z],size:2.05,color:0xff9745});
+    function garland(a: Point, b: Point, dip: number, count: number) {
+      const point = (t: number): Point => [a[0]+(b[0]-a[0])*t,
+        a[1]+(b[1]-a[1])*t-4*t*(1-t)*dip, a[2]+(b[2]-a[2])*t];
+      const curve = new THREE.CatmullRomCurve3(Array.from({length:9},(_,i)=>new THREE.Vector3(...point(i/8))));
+      place(new THREE.TubeGeometry(curve,36,.008,4),plain,0x543028,[0,0,0],[1,1,1]);
+      for (let i=0; i<count; i++) {
+        const [x,y,z]=point((i+.43)/count);
+        const length=.033+random()*.06;
+        const color=[0xffb966,0xffe7a1,0xff9483,0xffce69,0xffdc9b,0xf6b5de,0xffc075,0xacc9ff][i%8];
+        cylinder([x,y-length/2,z],.011,.016,length,0x614032,plain,6);
+        const at: Point=[x,y-length-.018,z];
+        place(new THREE.SphereGeometry(.024,8,6),ember,0xfff3d8,at,[1,1.34,1]);
+        glows.push({point:at,size:.36,color});
       }
     }
-    // Window bench, patched wool cover and a narrow back bolster below the player's eye line.
-    box([-2.7,.34,-.87],[3.12,.18,.90],timber);
-    for(const x of [-4,-1.4]) for(const z of [-1.19,-.54]) box([x,.16,z],[.12,.33,.12],timber);
-    soft([-2.7,.48,-.87],[3.04,.17,.86],0xb47856);
-    soft([-2.7,.63,-.44],[3.02,.28,.13],0x87735a);
-    // A folded plaid and a bolster soften the narrow bench.
-    soft([-3.67,.592,-.88],[.75,.075,.80],0x4f7271);
-    for(const x of [-3.90,-3.84,-3.49]) box([x,.635,-.88],[.026,.009,.73],0xdcc39c,plain);
-    // Hand-sewn curtains are gathered at the edges, leaving the water line open.
-    for(const side of [-1,1]){
-      const anchor=side===-1?-4.11:-1.14;
-      const geo=new THREE.PlaneGeometry(.55,1.61,10,14), pos=geo.getAttribute("position");
-      for(let i=0;i<pos.count;i++){
-        const u=pos.getX(i)/.55+.5,v=pos.getY(i)/1.61+.5;
-        const gather=.49+.50*Math.abs(v-.32);
-        pos.setXYZ(i,(u-.5)*.55*gather+side*.07*Math.sin(v*Math.PI),
-          (v-.5)*1.61+.035*Math.cos(u*16)*(1-v),.055*Math.cos(u*Math.PI*6));
-      }
-      geo.computeVertexNormals(); place(geo,plain,0xa0aaa0,[anchor,1.55,-2.69],[1,1,1]);
-      line([anchor-.15,1.28,-2.6],[anchor+.15,1.3,-2.6],.024,0xbe9a66);
+    garland([-5.35,2.46,-1.95],[-2.47,2.46,-1.96],.36,10);
+    garland([-2.47,2.46,-1.96],[.45,2.50,-2.06],.41,11);
+    garland([-5.48,2.35,-1.88],[-5.32,2.4,2.35],.44,13);
+    garland([-5.32,2.4,2.35],[-5.38,2.32,5.53],.31,9);
+    garland([-5.38,2.32,5.53],[-.78,2.40,5.44],.53,15);
+    garland([-.78,2.40,5.44],[3.65,2.36,5.78],.46,14);
+    garland([3.56,2.32,3.22],[3.50,2.43,-2.31],.48,17);
+    garland([-5.52,2.47,.45],[3.64,2.54,.59],.23,24);
+    garland([4.23,2.46,3.63],[4.23,2.46,6.14],.19,9);
+
+    for (const [x,y,z] of [[-4.49,2.06,-2.05],[-.91,2,-2.05],[-5.09,2.35,3.88]]) {
+      line([x,y-.018,z],[x,2.96,z],.014,0x5b322d,plain);
+      glows.push({point:[x,y-.345,z],size:1.12,color:0xff8d38});
     }
-    // Heavy blankets and a paper journal give the place the scale of an inhabited shelter.
-    box([-5.56,.33,2.33],[1.37,.53,3.83],0x6b503d);
-    soft([-5.54,.67,2.32],[1.43,.26,3.75],0xe2cfad);
-    soft([-5.53,.84,2.8],[1.47,.18,2.46],0x456f70);
-    for(const z of [1.77,1.86,3.62,3.71]) box([-5.53,.936,z],[1.38,.012,.04],0xc2ab80,plain);
-    soft([-5.53,.90,.94],[1.12,.24,.66],0xe9dac0);
-    box([-1.03,.011,2.4],[3.1,.022,2.25],0x925546,plain);
-    for(const z of [1.40,1.52,3.28,3.40]) box([-1.03,.025,z],[2.99,.012,.042],0xdbb784,plain);
-    for(let i=0;i<8;i++) {
-      const x=-2.36+i*.38;
-      box([x,.027,2.4],[.24,.014,.24],i%2?0xe1bd87:0x4d7673,plain,[0,.785,0]);
-      for (const z of [1.2,3.6]) box([x,.014,z],[.035,.022,.16],0xd6bf9b,plain);
-    }
-    // Woodstove and flue, fire split into lit slots, stacked logs and kettle.
+    glows.push({point:[15.6,7.92,-61],size:8.3,color:0xffbd6e});
+    scene.add(lightHalos(glows));
+    // The iron stove sits on a stone pad, clear of the blankets.
     box([1.3,.10,-2.23],[1.66,.2,1.21],0x827364,stone);
-    box([1.3,.63,-2.22],[1.08,.90,.79],0x3a4040,plain);
-    box([1.3,.63,-1.808],[.75,.48,.04],0xb86a35,plain);
-    box([1.3,.63,-1.778],[.61,.34,.036],0xffad5a,ember);
-    for(const x of [1.08,1.29,1.50]) box([x,.63,-1.75],[.035,.36,.02],0x453c37,plain);
-    cylinder([1.61,2.04,-2.39],.12,.14,2.05,0x414647);
-    cylinder([1.07,1.22,-2.15],.16,.22,.29,0x51605a);
-    place(new THREE.TorusGeometry(.14,.023,6,16),plain,0x383c39,[1.07,1.48,-2.15],[1,1,1]);
+    cylinder([1.38,2.32,-2.42],.104,.115,1.55,0x414647);
     for(let i=0;i<7;i++) line([2.25+(i%3)*.23,.15+Math.floor(i/3)*.19,-2.87],[2.34+(i%3)*.23,.15+Math.floor(i/3)*.19,-2.11],.116,planks[i%5]);
-    for(const y of [1.14,1.88]) box([-.01,y,-2.86],[1.84,.09,.51],0xb18c63);
-    for(let i=0;i<6;i++) box([-.73+i*.13,1.43,-2.72],[.10,.48+random()*.12,.26],[0x536962,0x9c6957,0xa48c5c][i%3],plain,[0,0,i===5?-.13:0]);
-    lamp(-.55,1.94,-2.77,.75);
-    lamp(-4.0,.92,-2.7,.57);
-    const lampLight=new THREE.PointLight(0xffbe78,14,8,2);
-    lampLight.position.set(-3.95,1.36,-2.35); scene.add(lampLight);
-    const entryLight=new THREE.PointLight(0xffbf80,19,9,2);
-    entryLight.position.set(3.7,2.0,5.0); scene.add(entryLight);
-    lamp(4.06,1.46,5.96);
-    box([4.10,1.42,5.97],[.52,.09,.59],timber);
-    // A terracotta cup and waxed chart kept by the bed.
-    cylinder([-4.92,.44,-1.18],.45,.45,.10,0x9f7d5b,wood);
-    for(const dx of [-.21,.21]) box([-4.92+dx,.21,-1.18],[.09,.42,.17],timber);
-    box([-4.89,.505,-1.16],[.32,.035,.24],0xe6ceb0,plain,[0,.3,0]);
-    cylinder([-5.12,.58,-1.38],.09,.07,.16,0xa96749);
-    cylinder([-5.12,.662,-1.38],.072,.072,.008,0x49382f);
-    // Angled timber portal and hanging fishing floats mark the turn back to the shore.
+    const entryLight=new THREE.PointLight(0xffae71,8.4,7,2);
+    entryLight.position.set(3.1,1.88,4.86); scene.add(entryLight);
+    box([4.10,1.42,5.97],[.69,.09,.59],timber);
+    const bedLight=new THREE.PointLight(0xff9569,7.8,8,2);
+    bedLight.position.set(-4.06,1.75,3.56); scene.add(bedLight);
+    for (const x of [-4.33,-1.07]) {
+      const glow = new THREE.PointLight(0xff9d69,3.25,5,2);
+      glow.position.set(x,1.61,-1.66);
+      scene.add(glow);
+    }
+    // Timber portal at the turn back to the shore.
     for(const x of [4.75,6.02]) {
       for(const z of [3.57,6.25]) box([x,1.32,z],[.24,2.64,.23],timber);
       box([x,2.66,4.91],[.28,.22,2.93],timber);
     }
     box([5.3,2.92,4.9],[2.3,.3,3.18],0x786c5b);
-    const cubby=[-2.7,1.65,6.22] as Point;
-    for(let i=0;i<4;i++) {
-      const x=cubby[0]+i*.34;
-      line([x,2.32,6.2],[x,1.65-i*.09,6.13],.02,0xb49c79,plain);
-      place(new THREE.SphereGeometry(.14,10,7),plain,i%2?0x77918b:0xae684c,[x,1.57-i*.09,6.13],[1,1.25,1]);
-    }
     for (const [mat, parts] of batches) {
       const merged=mergeGeometries(parts);
       scene.add(new THREE.Mesh(merged,mat));
@@ -277,12 +291,15 @@ export class SeaHideoutWorld {
   }
   applyDaylight(d: Daylight) {
     this.water.applyDaylight(d);
-    this.skyLight.intensity = 1.25 - .86 * d.stars;
-    this.sun.intensity = 1.5 - 1.23 * d.stars;
-    this.sun.position.set(...d.sun).multiplyScalar(60);
+    this.skyLight.intensity = 1.22 - .74*d.stars;
+    this.sun.intensity = 1.65 - .79*d.stars;
+    this.sun.color.setRGB(...d.sunColor, THREE.SRGBColorSpace).lerp(new THREE.Color(0x7fbfff),d.stars);
+    this.sun.position.set(...d.sun).lerp(new THREE.Vector3(.08,.42,-1),d.stars).multiplyScalar(60);
   }
-  update(time: number) {
+  update(time: number, seated: readonly PavilionSeat[] = [], inside: PavilionSeat | null = null) {
     this.water.material.uniforms.time.value = time;
-    this.hearth.intensity = 20 + Math.sin(time*3.1) * .8 + Math.sin(time*7.3) * .43;
+    this.campfire.update(time);
+    this.blankets.update(time, seated, inside);
+    this.hearth.intensity = 9 + Math.sin(time*3.1) * .55 + Math.sin(time*7.3) * .29;
   }
 }

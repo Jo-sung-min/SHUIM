@@ -38,10 +38,10 @@ export const MAPS = {
   },
   seahideout: {
     id: "seahideout", name: "바다아지트", path: "/seahideout",
-    eyebrow: "파도가 보이는 작은 은신처",
-    description: "절벽 잔교 끝, 등불이 켜진 바위 방에서 작은 창 너머 파도를 바라봐요.",
-    welcome: "창가에 앉으면 파도가 보여요.",
-    loading: "바다아지트로 가는 중", loadingDetail: "절벽을 감아 도는 잔교를 따라",
+    eyebrow: "바다를 품은 이불 아지트",
+    description: "절벽길 끝, 포근한 이불과 베개 사이에 앉아 창 너머로 펼쳐진 바다를 바라봐요.",
+    welcome: "창가나 모닥불 옆에 다가가 이불을 두르고 앉아 보세요.",
+    loading: "바다아지트로 가는 중", loadingDetail: "잔교를 따라 등불이 켜진 이불 속으로",
   },
   baikal: {
     id: "baikal", name: "바이칼", path: "/baikal",

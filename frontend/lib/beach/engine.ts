@@ -8,6 +8,8 @@
  * 이 파일은 /beach 를 열 때만 동적으로 내려받는다 (three 가 첫 번들에 섞이지 않게).
  */
 import * as THREE from "three";
+import { STARLIGHT_BEND, isAtBambooStarlightPortal, isNearBambooStarlightPortal } from "./bamboo-trail";
+import type { StarlightEngine, createStarlightGarden } from "./starlight-garden";
 import { assetLoader, assetUrl } from "../assets";
 import { CHAR_ANIM, CHAR_ATLAS, CHAR_VIEW, PROP, PROPS_ATLAS, type PropName } from "./atlas";
 import { type Daylight, baikalDaylightAt, bambooDaylightAt, bambooSunsetAmount, beachDaylightAt, cloudSpaDaylightAt, daylightAt, gardenDaylightAt, uyuniDaylightAt } from "./daylight";
@@ -37,13 +39,14 @@ import { CloudSpaWorld } from "./cloud-spa";
 import { CLOUD_SPA_SKY_FRAGMENT } from "./cloud-spa-sky";
 import { CLOUD_SPA_POOLS, CLOUD_SPA_RESORT, CLOUD_SPA_SEATS, CLOUD_SPA_SEAT_REACH, CLOUD_SPA_WALLS, cloudSpaFloorHeight, cloudSpaCeilingHeight, cloudSpaEdgeAhead, resolveCloudSpaWalk, nearbyCloudSpaPlace, cloudSpaForSpot, claimedCloudSpaSeat } from "./cloud-spa-layout";
 import { SeaHideoutWorld } from "./sea-hideout";
+import { loadHideoutProps } from "./sea-hideout-props";
 import { HIDEOUT_SKY } from "./sea-hideout-water";
-import { claimedHideoutSeat, HIDEOUT_SEAT_REACH, hideoutCameraFree, hideoutCeiling, hideoutSeats, resolveHideoutWalk } from "./sea-hideout-layout";
+import { claimedHideoutSeat, HIDEOUT_FIRE, HIDEOUT_LEAN_BACK, HIDEOUT_SEAT_REACH, hideoutCameraFree, hideoutCeiling, hideoutOrbit, hideoutSeats, isHideoutSpot, resolveHideoutWalk } from "./sea-hideout-layout";
 import { BaikalWorld } from "./baikal";
 import { BAIKAL_SKY_FRAGMENT } from "./baikal-sky";
 import { BAIKAL_COLLIDERS, BAIKAL_SEATS, BAIKAL_SEAT_REACH, BAIKAL_WALLS, baikalCeilingHeight, baikalFloorHeight, baikalForSpot, baikalStormAt, claimedBaikalSeat, insideBaikalCabin, nearbyBaikalPlace, resolveBaikalWalk } from "./baikal-layout";
 import { GARDEN_SKY_FRAGMENT } from "./garden-shader";
-import { boatBobAt, boatHeadingAt, boatSeatAt, isWater as gardenIsWater, GARDEN_OBSTACLES, GARDEN_PIERS, GARDEN_SEATS, GARDEN_WALLS, PIER_Y, claimedGardenSeat, gardenCeilingHeight, gardenFloorHeight, gardenPavilionForSpot, gardenRainAt, insideHall, nearbyGardenPavilion, pierEnd, resolveGardenWalk, type BoatStop } from "./garden-layout";
+import { boatBobAt, boatHeadingAt, boatSeatAt, isWater as gardenIsWater, GARDEN_OBSTACLES, GARDEN_PIERS, GARDEN_SEATS, GARDEN_WALLS, HALL, PIER_Y, claimedGardenSeat, gardenCeilingHeight, gardenFloorHeight, gardenPavilionForSpot, gardenRainAt, insideHall, nearbyGardenPavilion, pierEnd, resolveGardenWalk, type BoatStop } from "./garden-layout";
 import type { BoatRideState, RemoteRider } from "./garden-boat";
 import { BAMBOO_PAVILIONS, BAMBOO_PAVILION_COLLIDERS, BAMBOO_PAVILION_OBSTACLES, BAMBOO_PAVILION_SEATS, PAVILION_POST_HEIGHT, PAVILION_REACH, PAVILION_SEAT_CAPACITY, TRAIL_WALK_HALF, bambooCeilingHeight, bambooPavilionForSpot, claimedPavilionSeat, nearbyBambooPavilion, nearestOnTrail, onTrail, resolveTrail, type PavilionSeat } from "./bamboo-trail";
 import type { MapId } from "./maps";
@@ -71,7 +74,7 @@ function claimedRestSlot(state: { pose?: string; spotId?: string | null; slot?: 
 }
 function claimedSeatSlot(state: { pose?: string; spotId?: string | null; slot?: number | null }) {
   if (state.spotId?.startsWith("cloud-")) return claimedCloudSpaSeat(state);
-  if (state.spotId === "seahideout-window-bench") return claimedHideoutSeat(state);
+  if (state.spotId?.startsWith("seahideout-")) return claimedHideoutSeat(state);
   if (state.spotId?.startsWith("baikal-")) return claimedBaikalSeat(state);
   return claimedFireBenchSlot(state) ?? claimedOnsenSeat(state) ?? claimedPavilionSeat(state) ?? claimedGardenSeat(state) ?? claimedBunkerSeat(state);
 }
@@ -81,7 +84,7 @@ function mapSupportsSpot(mapId: MapId, spotId: string | null | undefined): boole
   if (spotId == null) return true;
   if (mapId === "cloudspa") return cloudSpaForSpot(spotId) !== null;
   if (spotId.startsWith("cloud-")) return false;
-  if (mapId === "seahideout" || spotId === "seahideout-window-bench") return mapId === "seahideout" && spotId === "seahideout-window-bench";
+  if (mapId === "seahideout" || spotId.startsWith("seahideout-")) return mapId === "seahideout" && isHideoutSpot(spotId);
   if (mapId === "baikal") return baikalForSpot(spotId) !== null;
   if (spotId.startsWith("baikal-")) return false;
   if (mapId === "garden") return gardenPavilionForSpot(spotId) !== null;
@@ -135,6 +138,7 @@ export interface EngineHandlers {
   /** 비 세기(0~1)가 눈에 띄게 바뀔 때 */
   onRainChange?: (rain: number) => void;
   onGuestbookRangeChange?: (near: boolean) => void;
+  onPortalRangeChange?: (range: "far" | "near" | "gate") => void;
   onGuestbookInSight?: (inSight: boolean) => void;
   onViewChange?: (view: ViewMode) => void;
   onFireRangeChange?: (near: boolean) => void;
@@ -163,6 +167,31 @@ export interface EngineOptions {
 
 const FOLLOW_DISTANCE = 5.4;
 const FOLLOW_DISTANCE_SEATED = 3.6;
+
+/** Reuse the hall's walking walls, including both open doors. The orbit also reaches the door headers and corner posts. */
+function createHallOrbitClipper() {
+  const walls = GARDEN_WALLS.filter(w => insideHall((w.minX + w.maxX) / 2, (w.minZ + w.maxZ) / 2))
+    .map(w => new THREE.Box3(new THREE.Vector3(w.minX, 0, w.minZ), new THREE.Vector3(w.maxX, HALL.eave, w.maxZ)).expandByScalar(.24));
+  const headerY = gardenFloorHeight(HALL.x, HALL.doorZ) + 3.2;
+  for (const side of [-1, 1]) {
+    const x = HALL.x + side * HALL.halfX;
+    walls.push(new THREE.Box3(new THREE.Vector3(x - .42, headerY - .3, HALL.doorZ - HALL.doorHalf),
+      new THREE.Vector3(x + .42, HALL.eave, HALL.doorZ + HALL.doorHalf)));
+    for (const z of [HALL.glassZ + .3, HALL.backZ - .3]) {
+      const postX = x - side * .3;
+      walls.push(new THREE.Box3(new THREE.Vector3(postX - .4, 0, z - .4), new THREE.Vector3(postX + .4, HALL.eave, z + .4)));
+    }
+  }
+  const ray = new THREE.Ray(), hit = new THREE.Vector3();
+  return (x: number, y: number, z: number, to: THREE.Vector3) => {
+    ray.origin.set(x, y, z);
+    ray.direction.subVectors(to, ray.origin).normalize();
+    for (const wall of walls) {
+      if (ray.intersectBox(wall, hit) && hit.distanceToSquared(ray.origin) < to.distanceToSquared(ray.origin)) to.copy(hit);
+    }
+  };
+}
+
 const BED_VIEW = { headDistance: 1.42, eyeOffset: 0.16, yawLimit: 0.3, minPitch: -0.08, maxPitch: 0.18, pitch: 0 };
 // Preserve the original upward framing and overview. Head motion is relative to the lying eyes,
 // so a sideways drag looks across the sky instead of spinning around the world vertical axis.
@@ -437,12 +466,14 @@ export class BeachEngine {
   private baikal: BaikalWorld | null = null;
   private baikalTextures: THREE.Texture[] = [];
   private baikalInside = false;
-  private readonly baikalSeated: PavilionSeat[] = [];
+  private readonly sharedSeats: PavilionSeat[] = [];
   private rainOverride: number | null = null;
   private serverClockOffset: number | null = null;
   private rainNow = 0;
   private lastRainReported = -1;
   private nearGuestbook = false;
+  private portalRange: "far" | "near" | "gate" = "far";
+  private starlight: StarlightEngine | null = null;
   private guestbookInSight = false;
   private festivalToys: BambooFestivalToys | null = null;
   private ownFestival?: BambooFestivalState;
@@ -500,6 +531,7 @@ export class BeachEngine {
   private view: ViewMode;
   private skin: number;
   private followCam = new THREE.Vector3();
+  private clipHallOrbit?: ReturnType<typeof createHallOrbitClipper>;
   private followSnap = true;
   /**
    * The third-person camera rides with the character and only its offset from the character is smoothed. Smoothing the
@@ -587,6 +619,7 @@ export class BeachEngine {
     this.buildSky();
     if (this.mapId === "seahideout") {
       this.seaHideout = new SeaHideoutWorld(this.scene);
+      this.assetLoads.push(loadHideoutProps(this.scene, () => this.disposed));
       this.eyeHeight = EYE;
     } else if (this.mapId === "baikal") {
       const wood = this.loadEnvironmentTexture("/beach/real/shelter-wood-v2.webp", true);
@@ -707,6 +740,7 @@ export class BeachEngine {
     if (this.disposed || this.renderer.getContext().isContextLost()) {
       throw new Error("화면이 다시 준비되면 사진을 찍어 주세요.");
     }
+    if (this.starlight) return this.starlight.capturePhoto();
     return captureScenePhoto({ domElement: this.renderer.domElement, render: () => this.drawScene() }, this.scene, this.camera);
   }
 
@@ -736,8 +770,8 @@ export class BeachEngine {
       vertexShader: SKY_VERT,
       fragmentShader: this.mapId === "seahideout" ? HIDEOUT_SKY : this.mapId === "baikal" ? BAIKAL_SKY_FRAGMENT : this.mapId === "cloudspa" ? CLOUD_SPA_SKY_FRAGMENT : this.mapId === "uyuni" ? UYUNI_SKY_FRAGMENT : this.mapId === "bamboo" ? BAMBOO_SKY_FRAGMENT : this.mapId === "garden" ? GARDEN_SKY_FRAGMENT : SKY_FRAGMENT,
       depthWrite: false,
-      // The forest canopy covers most of the sky: draw it after the opaque world at the far plane, so covered pixels are rejected early.
-      depthTest: this.mapId === "bamboo",
+      // Draw after the opaque canopy or roof, rejecting covered sky pixels early.
+      depthTest: this.mapId === "bamboo" || this.mapId === "seahideout" || this.mapId === "garden",
       depthFunc: THREE.LessEqualDepth,
       toneMapped: false,
     });
@@ -745,7 +779,7 @@ export class BeachEngine {
     skyGeometry.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
     skyGeometry.setIndex([0, 1, 2]);
     this.sky = new THREE.Mesh(skyGeometry, this.skyMat);
-    this.sky.renderOrder = this.mapId === "bamboo" ? 90 : -10;
+    this.sky.renderOrder = this.skyMat.depthTest ? 90 : -10;
     this.sky.frustumCulled = false;
     this.sky.layers.enable(1); // Sky-only camera excludes every hut, cliff and avatar.
     this.scene.add(this.sky);
@@ -942,6 +976,15 @@ export class BeachEngine {
     if (view === "third") this.orbitYaw = this.self.yaw;
     else this.self.yaw = this.orbitYaw;
     this.view = view;
+    this.starlight?.setView(view);
+    if (this.seaHideout && this.pavilionSeat) {
+      // Step into the open room to see the blanket from the front. Switching
+      // back always restores the fixed direction of the seat, even by a wall.
+      const seat = this.pavilionSeat;
+      if (view === "third") this.orbitYaw = seat.pavilionId === "window" ? (seat.slot ? .37 : -.37)
+        : seat.yaw + Math.PI + (seat.slot ? .54 : -.54);
+      else this.self.yaw = seat.yaw;
+    }
     if (this.uyuni && this.restSeat) {
       // The sofa backs onto the curved shell: view it from the open room, not from inside its backrest.
       if (view === "third") this.orbitYaw = this.restSeat.yaw + Math.PI;
@@ -996,6 +1039,10 @@ export class BeachEngine {
   setSkin(skin: number) {
     if (this.disposed || !Number.isInteger(skin) || skin < 0 || skin > 6) return;
     this.skin = skin === 4 || skin === 6 ? 0 : skin === 5 ? 3 : skin;
+    if (this.starlight) {
+      const avatars = this.baseAvatarPool(this.avatarKind(this.skin));
+      if (avatars) this.starlight.setAvatars(avatars);
+    }
   }
 
   private buildProps() {
@@ -1053,6 +1100,7 @@ export class BeachEngine {
     this.ownFestival = state;
     if (ownPid) this.festivalOwnPid = ownPid;
     this.festivalClockOffset = serverTime - performance.now();
+    this.starlight?.setFestival(state, serverTime, this.festivalOwnPid);
     if (state?.held || state?.flight) this.prepareFestival(state.flight, serverTime);
   }
 
@@ -1110,6 +1158,7 @@ export class BeachEngine {
 
   /** 화면 조이스틱 입력 (-1~1, y 는 앞으로가 양수). 손을 떼면 (0, 0) */
   setMove(x: number, y: number) {
+    if (this.starlight) return this.starlight.move(x, y);
     if (this.inputPaused || this.bunkerTransition || this.anchored) return;
     this.move.x = Math.max(-1, Math.min(1, x || 0));
     this.move.y = Math.max(-1, Math.min(1, y || 0));
@@ -1325,14 +1374,18 @@ export class BeachEngine {
     const empty: PavilionState = { near: false, seated: false, occupied: 0, capacity: PAVILION_SEAT_CAPACITY, available: false, spotId: null, name: "", kind: "pavilion" };
     if (!this.bamboo && !this.garden && !this.cloudSpa && !this.baikal && !this.seaHideout) return empty;
     const layout = this.seatLayout();
-    const pavilion = this.pavilionSeat ? layout.forSpot(this.pavilionSeat.spotId) : layout.nearby(this.self.x, this.self.z);
-    if (!pavilion) return empty;
-    const used = new Set<number>();
+    const occupied = new Set<PavilionSeat>();
     for (const player of this.players.values()) {
       const seat = layout.claimed(player.data);
-      if (seat?.spotId === pavilion.spotId) used.add(seat.slot);
+      if (seat) occupied.add(seat);
     }
-    if (this.pavilionSeat?.spotId === pavilion.spotId) used.add(this.pavilionSeat.slot);
+    if (this.pavilionSeat) occupied.add(this.pavilionSeat);
+    const pavilion = this.pavilionSeat ? layout.forSpot(this.pavilionSeat.spotId)
+      : this.seaHideout ? hideoutSeats.nearby(this.self.x, this.self.z, occupied)
+      : layout.nearby(this.self.x, this.self.z);
+    if (!pavilion) return empty;
+    const used = new Set<number>();
+    for (const seat of occupied) if (seat.spotId === pavilion.spotId) used.add(seat.slot);
     const reachable = layout.seats.filter((seat) => seat.spotId === pavilion.spotId && Math.hypot(this.self.x - seat.x, this.self.z - seat.z) <= (this.cloudSpa ? CLOUD_SPA_SEAT_REACH : this.baikal ? BAIKAL_SEAT_REACH : this.seaHideout ? HIDEOUT_SEAT_REACH : PAVILION_REACH));
     return { near: !this.skyRest && (reachable.length > 0 || Boolean(this.pavilionSeat)), seated: Boolean(this.pavilionSeat), occupied: used.size,
       capacity: layout.seats.filter(seat => seat.spotId === pavilion.spotId).length, available: reachable.some((seat) => !used.has(seat.slot)), spotId: pavilion.spotId, name: pavilion.name, kind: pavilion.kind };
@@ -1424,6 +1477,8 @@ export class BeachEngine {
     if (this.baikal) {
       this.baikal.applyFog(d, this.baikalInside);
       fog.near = this.baikal.fogNear; fog.far = this.baikal.fogFar;
+    } else if (this.seaHideout) {
+      fog.near = 18; fog.far = 134;
     } else if (this.garden) {
       fog.near = d.fogNear * (1 - this.rainNow * 0.3); fog.far = d.fogFar * (1 - this.rainNow * 0.4);
     } else if (this.bamboo || this.cloudSpa) {
@@ -1437,6 +1492,12 @@ export class BeachEngine {
   private updatePavilionState() {
     if (!this.bamboo && !this.garden && !this.cloudSpa && !this.baikal && !this.seaHideout) return;
     if (this.bamboo) {
+      const { x, z } = this.self;
+      const range = !isNearBambooStarlightPortal(x, z) ? "far" : isAtBambooStarlightPortal(x, z) ? "gate" : "near";
+      if (range !== this.portalRange) {
+        this.portalRange = range;
+        this.handlers.onPortalRangeChange?.(range);
+      }
       const inSight = Math.hypot(this.self.x - BAMBOO_GUESTBOOK.x, this.self.z - BAMBOO_GUESTBOOK.z) < 30;
       if (inSight !== this.guestbookInSight) {
         this.guestbookInSight = inSight;
@@ -1521,7 +1582,7 @@ export class BeachEngine {
       if (this.seaHideout) {
         this.orbitYaw = seat.yaw;
         this.setView("first");
-        this.self.pitch = -.03;
+        this.self.pitch = pavilion?.pavilionId === "hearth" ? -.20 : pavilion?.pavilionId === "daybed" ? -.14 : -.03;
       } else this.setView("third");
       this.orbitYaw = seat.yaw + (this.cloudSpa && seat.spotId === "cloud-lounge" ? Math.PI + .45 : 0);
     } else if (slot) {
@@ -1660,6 +1721,7 @@ export class BeachEngine {
 
   setInputPaused(paused: boolean) {
     this.inputPaused = paused;
+    this.starlight?.setPaused(paused);
     this.keys.clear();
     this.look.active = false;
     this.move = { x: 0, y: 0 };
@@ -1764,7 +1826,7 @@ export class BeachEngine {
 
   /** 캔버스 위에서 끌면(마우스든 손가락이든) 둘러보고, 짧게 누르면 그 자리의 사람을 고른다. 걷기는 키보드와 화면 조이스틱(setMove) */
   private onPointerDown = (e: PointerEvent) => {
-    if (this.disposed || this.inputPaused || this.look.active) return;
+    if (this.disposed || this.starlight || this.inputPaused || this.look.active) return;
     try { this.canvas.setPointerCapture?.(e.pointerId); } catch { /* 합성 이벤트 등 */ }
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
@@ -1772,7 +1834,7 @@ export class BeachEngine {
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    if (this.disposed || this.inputPaused) return;
+    if (this.disposed || this.starlight || this.inputPaused) return;
     if (!this.look.active || e.pointerId !== this.look.id) return;
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
@@ -1802,7 +1864,7 @@ export class BeachEngine {
   };
 
   private onPointerUp = (e: PointerEvent) => {
-    if (this.disposed) return;
+    if (this.disposed || this.starlight) return;
     try { this.canvas.releasePointerCapture?.(e.pointerId); } catch { /* 잡지 않은 포인터 */ }
     if (this.look.active && e.pointerId === this.look.id) {
       const tap = !this.look.moved && performance.now() - this.look.t < 350 && e.type !== "pointercancel";
@@ -1814,8 +1876,14 @@ export class BeachEngine {
   private onKey = (e: KeyboardEvent) => {
     if (this.inputPaused) return;
     const target = e.target as HTMLElement | null;
-    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+    if (target?.isContentEditable || (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k === "v") {
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.type === "keydown" && !e.repeat) this.toggleView();
+      return;
+    }
+    if (this.starlight) return;
     const bunker = this.bunkerState;
     if (this.uyuni && ((k === "e" && (bunker.nearId || bunker.ladderNear || bunker.sofaNear || bunker.seated || bunker.gameNearId)) || (k === "Escape" && bunker.seated))) {
       this.keys.delete(k);
@@ -1848,10 +1916,6 @@ export class BeachEngine {
       this.keys.delete("e");
       if (e.type === "keydown" && !e.repeat) this.toggleRest();
       e.preventDefault();
-      return;
-    }
-    if (k === "v") {
-      if (e.type === "keydown" && !e.repeat) this.toggleView();
       return;
     }
     if (this.anchored) {
@@ -2284,6 +2348,30 @@ export class BeachEngine {
     return { x: -Math.sin(yaw), z: -Math.cos(yaw) };
   }
 
+  /** Share the forest's canvas, HUD, room clock and audio while the garden owns the scene. */
+  beginStarlight(create: typeof createStarlightGarden, events: Parameters<typeof createStarlightGarden>[1]) {
+    const avatars = this.baseAvatarPool(this.avatarKind(this.skin));
+    if (!this.bamboo || this.disposed || this.starlight || this.portalRange === "far" || !avatars) return null;
+    this.starlight = create({ renderer: this.renderer, canvas: this.canvas, avatars, low: this.quality === "low" }, events);
+    this.starlight.setView(this.view);
+    if (this.ownFestival) this.starlight.setFestival(this.ownFestival, performance.now() + this.festivalClockOffset, this.festivalOwnPid);
+    this.setInputPaused(this.inputPaused);
+    return this.starlight;
+  }
+
+  endStarlight() {
+    if (!this.starlight || this.disposed) return;
+    this.starlight.dispose();
+    this.starlight = null;
+    if (isNearBambooStarlightPortal(this.self.x, this.self.z)) {
+      this.self.yaw = this.orbitYaw = Math.atan2(this.self.x - STARLIGHT_BEND.x, this.self.z - STARLIGHT_BEND.z);
+      this.self.pitch = .07;
+    }
+    this.followSnap = true;
+    this.renderSize = { width: 0, height: 0, pixelRatio: 0 };
+    this.resize();
+  }
+
   start() {
     if (this.running || this.disposed) return;
     this.fireworkAudio?.setSceneRunning(!this.activeBunkerId);
@@ -2318,6 +2406,7 @@ export class BeachEngine {
   }
 
   resize() {
+    if (this.starlight) return;
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     this.skyRenderMode = this.skyOnlyView;
@@ -2385,13 +2474,17 @@ export class BeachEngine {
       this.lastDaylightAt = now;
       this.applyDaylight(this.mapDaylight());
     }
+    if (this.mapId === "bamboo") this.fireworkAudio?.updateBambooSound(dt);
+    if (this.starlight) {
+      this.starlight.draw(now);
+      return;
+    }
 
     // Movement is capped after a slow frame, but the entry fade follows real time.
     // Otherwise a first shader compile can stretch a 1.4 s ladder into many seconds.
     this.updateSelf(dt, Math.max(0, elapsed / 1000));
     if (this.mapId === "beach") this.fireworkAudio?.updateBeachSound(this.self, FIRE, this.fireState?.logs ?? 0, dt);
-    if (this.seaHideout) this.fireworkAudio?.updateHideoutSurf(this.self.x, dt);
-    if (this.mapId === "bamboo") this.fireworkAudio?.updateBambooSound(dt);
+    if (this.seaHideout) this.fireworkAudio?.updateHideoutSound(this.self, HIDEOUT_FIRE, dt);
     this.syncSkyResolution();
     this.updatePlayers(dt);
     this.updateFx(dt);
@@ -2455,7 +2548,9 @@ export class BeachEngine {
       this.eyeHeight = this.fixedSeat.avatarY + 0.78;
       if (this.view === "third") this.placeBenchCamera(dt);
       else {
-        this.camera.position.set(this.self.x, this.eyeHeight, this.self.z);
+        const lean = this.seaHideout ? HIDEOUT_LEAN_BACK : 0;
+        this.camera.position.set(this.self.x + Math.sin(this.fixedSeat.yaw) * lean, this.eyeHeight,
+          this.self.z + Math.cos(this.fixedSeat.yaw) * lean);
         this.camera.rotation.set(this.self.pitch, this.self.yaw, 0, "YXZ");
       }
       this.sky.position.copy(this.camera.position);
@@ -2709,17 +2804,27 @@ export class BeachEngine {
   }
 
   /** Keep both the seated character and the fire in view, including narrow phone screens. */
+  /** A valid endpoint can still be on the other side of a wall, including during camera easing. */
+  private clipGardenCamera(to: THREE.Vector3, focusY: number) {
+    const { x, z } = this.self;
+    if (!insideHall(x, z, FOLLOW_DISTANCE + .5)) return;
+    (this.clipHallOrbit ??= createHallOrbitClipper())(x, focusY, z, to);
+  }
+
   private placeBenchCamera(dt: number) {
+    if (this.seaHideout && this.pavilionSeat) this.orbitYaw = hideoutOrbit(this.pavilionSeat, this.orbitYaw);
     const direction = this.facing(this.orbitYaw);
     const reach = this.activeBunkerId ? 3.1 : FOLLOW_DISTANCE_SEATED;
     const baseY = (this.cloudSpa || this.baikal || this.seaHideout) && this.pavilionSeat ? this.pavilionSeat.baseY : (this.fixedSeat?.avatarY ?? 0.52) - 0.52;
+    const focusY = this.seaHideout && this.pavilionSeat ? Math.max(1.25, this.pavilionSeat.avatarY + .68) : baseY + 1.25;
     const pond = this.pavilionSeat?.spotId.startsWith("pond-bench-") === true;
     // Any pool seat that faces the nearby cloud edge looks down over it at the valley, not just the lowest pool.
     const cityVista = Boolean(this.cloudSpa && this.pavilionSeat && this.pavilionSeat.spotId !== "cloud-lounge"
       && cloudSpaEdgeAhead(this.self.x, this.self.z, direction.x, direction.z, 30) <= 30);
     // Look over the bench onto the water so a seated head cannot hide a coin or duck on a phone.
     // Over a cloud edge the orbit climbs high enough that the valley shows past the shelf, not just a sliver of it.
-    const eyeY = baseY + (cityVista ? 10 : pond ? 4.2 : this.cloudSpa && this.pavilionSeat?.spotId === "cloud-lounge" ? 3.8 : 2.5) - this.self.pitch * 1.4;
+    const eyeY = this.seaHideout && this.pavilionSeat ? Math.max(1.46, this.pavilionSeat.avatarY + 1.11 - this.self.pitch * .72)
+      : baseY + (cityVista ? 10 : pond ? 4.2 : this.cloudSpa && this.pavilionSeat?.spotId === "cloud-lounge" ? 3.8 : 2.5) - this.self.pitch * 1.4;
     const wanted = new THREE.Vector3(this.self.x - direction.x * reach,
       eyeY, this.self.z - direction.z * reach);
     // Pavilion seats face outward, so the orbit sits inside the roof: stay below the rafters.
@@ -2733,22 +2838,29 @@ export class BeachEngine {
         wanted.z = this.self.z - direction.z * reach * k;
       }
     }
-    if (this.garden || this.cloudSpa || this.baikal || this.seaHideout || this.activeBunkerId) for (let k = 1; k >= 0.1 && (!this.cameraFree(wanted) || (this.activeBunkerId && !this.hotelCameraSightClear(wanted, baseY + 1.25)) || ((this.cloudSpa || this.baikal || this.seaHideout) && !this.cloudSpaCameraSightClear(wanted, baseY + 1.25))); k -= 0.15) {
+    if (this.garden || this.cloudSpa || this.baikal || this.seaHideout || this.activeBunkerId) for (let k = 1; k >= 0.1 && (!this.cameraFree(wanted) || (this.activeBunkerId && !this.hotelCameraSightClear(wanted, baseY + 1.25)) || ((this.cloudSpa || this.baikal || this.seaHideout) && !this.cloudSpaCameraSightClear(wanted, focusY))); k -= 0.15) {
       wanted.set(this.self.x - direction.x * reach * k, eyeY, this.self.z - direction.z * reach * k);
       // Pulling an orbit under the reading pavilion changes the ceiling height.
       // Re-clamp each candidate, instead of restoring the original height above its roof.
+      if (this.seaHideout) wanted.y = Math.min(eyeY, (hideoutCeiling(wanted.x, wanted.z) ?? Infinity) - .2);
       if (this.activeBunkerId) wanted.y = Math.max(bunkerFloorAt(this.activeBunkerId, wanted.x, wanted.z) + .3,
         Math.min(wanted.y, bunkerCeilingAt(this.activeBunkerId, wanted.x, wanted.z) - .3));
     }
     if (this.activeBunkerId && (!this.cameraFree(wanted) || !this.hotelCameraSightClear(wanted, baseY + 1.25)))
       wanted.set(this.self.x, baseY + 1.25, this.self.z);
+    if (this.garden) this.clipGardenCamera(wanted, baseY + 1.25);
     if (this.followSnap) { this.followCam.copy(wanted); this.followSnap = false; }
     else this.followCam.lerp(wanted, Math.min(1, dt * 10));
+    if (this.garden) this.clipGardenCamera(this.followCam, baseY + 1.25);
     if (this.activeBunkerId && (!this.cameraFree(this.followCam) || !this.hotelCameraSightClear(this.followCam, baseY + 1.25))) this.followCam.copy(wanted);
-    if ((this.cloudSpa || this.baikal || this.seaHideout) && (!this.cameraFree(this.followCam) || !this.cloudSpaCameraSightClear(this.followCam, baseY + 1.25))) this.followCam.copy(wanted);
+    if ((this.cloudSpa || this.baikal || this.seaHideout) && (!this.cameraFree(this.followCam) || !this.cloudSpaCameraSightClear(this.followCam, focusY))) this.followCam.copy(wanted);
     this.camera.position.copy(this.followCam);
-    const ahead = this.seaHideout ? 4.0 : cityVista ? 13 : pond ? 4.5 : 1.4;
-    this.camera.lookAt(this.self.x + direction.x * ahead, baseY + (this.seaHideout ? 1.55 : cityVista ? -8 : pond ? .7 : 1.0), this.self.z + direction.z * ahead);
+    if (this.seaHideout && this.pavilionSeat) {
+      this.camera.lookAt(this.self.x, this.pavilionSeat.avatarY + .60, this.self.z);
+      return;
+    }
+    const ahead = cityVista ? 13 : pond ? 4.5 : 1.4;
+    this.camera.lookAt(this.self.x + direction.x * ahead, baseY + (cityVista ? -8 : pond ? .7 : 1.0), this.self.z + direction.z * ahead);
   }
 
   /** Follow the standing character, shortening the orbit near shelter walls. */
@@ -2779,6 +2891,7 @@ export class BeachEngine {
       for (let k = 1; k >= 0.06; k -= 0.06) { place(k); if (clear()) break; }
     }
     this.bamboo?.clipGuestbookCamera(x, focusY, z, wanted);
+    if (this.garden) this.clipGardenCamera(wanted, focusY);
     const focus = (this.followFocus ??= new THREE.Vector3()).set(x, focusY, z), aim = (this.followAim ??= new THREE.Vector3()).copy(wanted).sub(focus);
     const offset = this.followOffset ??= new THREE.Vector3();
     if (this.followSnap) { offset.copy(aim); this.followSnap = false; }
@@ -2789,6 +2902,10 @@ export class BeachEngine {
     }
     this.followCam.copy(focus).add(offset);
     this.bamboo?.clipGuestbookCamera(x, focusY, z, this.followCam);
+    if (this.garden) {
+      this.clipGardenCamera(this.followCam, focusY);
+      offset.copy(this.followCam).sub(focus);
+    }
     if ((this.cloudSpa || this.baikal || this.seaHideout) && (!this.cameraFree(this.followCam) || !this.cloudSpaCameraSightClear(this.followCam, focusY))) { this.followCam.copy(wanted); this.followOffset.copy(aim); }
     // An interpolated orbit must not cut through the curved roof between two valid positions.
     if (this.uyuni && (!this.cameraFree(this.followCam) || !this.hotelCameraSightClear(this.followCam, focusY))) { this.followCam.copy(wanted); this.followOffset.copy(aim); }
@@ -2797,7 +2914,7 @@ export class BeachEngine {
     // Scale headroom when a ladder or the edge of the forest shortens the orbit.
     // A fixed offset at that distance pitches the view up into the canopy.
     const usualHeadroom = ceiling !== null ? .45 : this.mobile ? 1.1 : .7;
-    const headroom = this.activeBunkerId || this.bamboo
+    const headroom = this.activeBunkerId || this.bamboo || (this.garden && insideHall(x, z, 1))
       ? Math.min(usualHeadroom, .4 * Math.hypot(this.followCam.x - x, this.followCam.z - z))
       : usualHeadroom;
     this.camera.lookAt(x, focusY + headroom, z);
@@ -2898,7 +3015,8 @@ export class BeachEngine {
 
   private canShowSelf() {
     // Both avatar renderers must stay out of the lens when the orbit is blocked.
-    const tightOrbit = this.activeBunkerId || this.bamboo || this.cloudSpa || this.baikal || this.seaHideout;
+    const tightOrbit = this.activeBunkerId || this.bamboo || this.cloudSpa || this.baikal || this.seaHideout
+      || (this.garden && insideHall(this.self.x, this.self.z, 1));
     const tooClose = tightOrbit && Math.hypot(this.camera.position.x - this.self.x, this.camera.position.z - this.self.z) < 1.35;
     return this.view === "third" && !tooClose;
   }
@@ -3233,14 +3351,17 @@ export class BeachEngine {
       motion.value = THREE.MathUtils.damp(motion.value, strength, strength > motion.value ? 12 : 4, dt);
       (this.lastStarView ??= new THREE.Quaternion()).copy(orientation);
     }
-    if (this.seaHideout) {
-      this.seaHideout.update(this.time);
-    } else if (this.baikal) {
-      const seated = this.baikalSeated;
+    if (this.seaHideout || this.baikal) {
+      const seated = this.sharedSeats;
       seated.length = 0;
       if (this.pavilionSeat) seated.push(this.pavilionSeat);
-      for (const player of this.players.values()) { const seat = claimedBaikalSeat(player.data); if (seat) seated.push(seat); }
-      this.baikal.update(this.time, this.camera, this.self, seated);
+      const claimed = this.seaHideout ? claimedHideoutSeat : claimedBaikalSeat;
+      for (const player of this.players.values()) {
+        const seat = claimed(player.data);
+        if (seat) seated.push(seat);
+      }
+      if (this.seaHideout) this.seaHideout.update(this.time, seated, this.view === "first" ? this.pavilionSeat : null);
+      else this.baikal?.update(this.time, this.camera, this.self, seated);
     } else if (this.cloudSpa) {
       this.cloudSpa.update(this.time, this.camera, this.self, this.pavilionSeat);
     } else if (this.uyuni) {
@@ -3293,6 +3414,8 @@ export class BeachEngine {
   /* ---------------- 정리 ---------------- */
   dispose() {
     this.disposed = true;
+    this.starlight?.dispose();
+    this.starlight = null;
     this.cancelAuto("cancelled");
     this.stop();
     this.clock.dispose();

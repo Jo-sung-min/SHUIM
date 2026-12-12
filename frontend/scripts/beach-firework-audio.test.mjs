@@ -280,6 +280,53 @@ function standAt(h, x, z, logs, frames = 200) {
   for (let i = 0; i < frames; i++) h.audio.updateBeachSound({ x, z }, fireSite, logs, 1 / 60);
 }
 
+test("hideout surf softens indoors and the hearth crackles above it only at the fire seats", async () => {
+  const h = harness({ map: "seahideout" }), fire = { x: .76, z: .34 };
+  function visit(x, z, frames = 200) {
+    for (let i = 0; i < frames; i++) h.audio.updateHideoutSound({ x, z }, fire, 1 / 60);
+  }
+  visit(14, -6);
+  h.unlock(); await settle();
+  assert.equal(h.streams.length, 1, "the pier only needs surf");
+  const [waves] = h.streams;
+  assert.ok(waves.src.endsWith("/beach-shore-waves-v1.mp3"));
+  assert.ok(Math.abs(waves.gain.gain.value - .43 * .88) < 1e-6);
+  visit(-.22, 1.88); await settle();
+  const crackle = h.streams[1], close = crackle.gain.gain.value, indoors = waves.gain.gain.value;
+  assert.ok(crackle.src.endsWith("/beach-campfire-crackle-v1.mp3"));
+  assert.ok(Math.abs(indoors - .43 * .23) < 1e-6);
+  assert.ok(close > indoors && close < .16);
+  visit(-1.9, -.87);
+  assert.ok(crackle.gain.gain.value > 0 && crackle.gain.gain.value < indoors, "waves lead at the window");
+  assert.equal(waves.gain.gain.value, indoors);
+  visit(fire.x, fire.z + 5, 1);
+  assert.ok(!crackle.paused && crackle.gain.gain.value > 0, "walking away fades the loop");
+  visit(fire.x, fire.z + 5);
+  assert.ok(crackle.paused && !waves.paused);
+  assert.equal(crackle.gain.gain.value, 0);
+  h.dispose();
+});
+
+test("hideout fire and waves share the visit's volume, mute, pause and cleanup", async () => {
+  const h = harness({ map: "seahideout", noWebAudio: true });
+  const nearFire = () => h.audio.updateHideoutSound({ x: 1.12, z: 1.92 }, { x: .76, z: .34 }, .4);
+  nearFire(); assert.equal(h.streams.length, 0);
+  h.unlock(); await settle();
+  const [waves, fire] = h.streams, before = fire.volume;
+  assert.ok(before > waves.volume);
+  h.audio.setFieldVolume(25);
+  assert.equal(h.storage.get("sorow:seahideout-field-volume"), "25");
+  assert.equal(fire.volume, before / 2);
+  h.audio.setMuted(true); nearFire(); assert.ok(waves.paused && fire.paused);
+  h.audio.setMuted(false); await settle(); assert.ok(!waves.paused && !fire.paused);
+  h.visibility(true, 100); assert.ok(waves.paused && fire.paused);
+  h.visibility(false, 200); await settle(); assert.ok(!waves.paused && !fire.paused);
+  h.audio.setSceneRunning(false); assert.ok(waves.paused && fire.paused);
+  h.audio.setSceneRunning(true); nearFire(); await settle();
+  assert.ok(!waves.paused && !fire.paused && h.streams.length === 2);
+  h.dispose(); assert.ok(!waves.src && !fire.src);
+});
+
 test("surf remains audible around the entire beach, attenuates smoothly inland and reuses one stream", async () => {
   const h = harness({ map: "beach" });
   standAt(h, 0, 45, 0); assert.equal(h.streams.length, 0, "a new visit still requires a gesture");
@@ -331,7 +378,7 @@ test("fire needs confirmed logs and proximity; one log reaches the benches while
   assert.equal(h.streams.length, 2); h.dispose(); assert.equal(fire.src, "");
 });
 
-test("pending beach media obey empty fuel, mute, hiding and leaving; other maps never start fire audio", async () => {
+test("pending beach media obey empty fuel, mute, hiding and leaving; bamboo and Uyuni stay free of fire audio", async () => {
   const h = harness({ map: "beach", delayedStream: true }); h.unlock();
   standAt(h, 0, 12, 1); const [waves, fire] = h.streams;
   standAt(h, 0, 12, 0, 1); h.finishStream(); await settle(); assert.ok(fire.paused && !waves.paused);

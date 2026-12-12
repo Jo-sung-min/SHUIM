@@ -1,3 +1,6 @@
+export const ENCOUNTER_STAGES = ["window", "path", "egg", "home", "incubator", "hatch", "complete"] as const;
+export type EncounterStage = typeof ENCOUNTER_STAGES[number];
+
 export interface PetAnswers {
   mood: string | null;
   intensity: number | null;
@@ -6,12 +9,14 @@ export interface PetAnswers {
   need: string | null;
 }
 export interface PetView {
+  encounterStage?: EncounterStage;
   name: string; food: number; xp: number; level: number; levelStart: number; levelEnd: number;
   date: string; meals: number; earned: number; answers: PetAnswers; reward: number;
   points: number; homeId: number; ownedHomes: number[]; homes: PetHome[];
   appearance: string;
   /** 현재 선택한 꼬미와 쌓은 호감도(0~100). 이전 서버는 생략한다. */
   affinity?: number;
+  menu?: PetFood[]; pantry?: Record<string, number>; pantryRevision?: number;
   /** 오늘 간식을 줬는지 (하루 한 번) */
   snacked?: boolean;
   /** 돌봄 상태 0~4 (2단계). 예전 서버 응답에는 없다 */
@@ -36,6 +41,7 @@ export interface PetView {
   decor?: Record<string, string>;
 }
 export interface PetFurniture { id: string; kind: string; cost: number }
+export interface PetFood { id: string; name: string; price: number; xp: number }
 export interface PetHome { id: number; name: string; level: number; cost: number; available: boolean }
 export const EMPTY_ANSWERS: PetAnswers = { mood: null, intensity: null, reason: null, note: null, need: null };
 export const PET_STEPS = ["마음", "크기", "이유", "한 조각", "필요한 것"];

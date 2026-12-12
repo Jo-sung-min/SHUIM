@@ -26,6 +26,49 @@ function elements(tree, type) {
 const placeButtons = tree => elements(tree, "button").filter(button => button.props["data-place"]);
 const occupancyLabels = tree => elements(tree,"strong").filter(element => typeof element.props.children === "number");
 
+test("a bare beach URL offers a choice before consent, while scoped links enter only their requested space", async () => {
+  const history = [], calls = [];
+  let communityId = null, accepted = false;
+  const modules = {
+    "react": { ...React, useState: value => [value, () => {}] },
+    "react/jsx-runtime": jsxRuntime,
+    "next/dynamic": { default: () => "scene" },
+    "next/link": { default: "a" },
+    "next/navigation": {
+      useSearchParams: () => ({ get: key => key === "communityId" ? communityId : null }),
+      useRouter: () => ({ replace: href => history.push(href) }),
+    },
+    "@/components/Icons": { IconUsers: "i", IconChevronR: "i" },
+    "@/components/beach/beach.module.css": { default: {} },
+    "@/lib/assets": assets,
+    "@/lib/beach/maps": maps,
+    "@/lib/beach/return": { rememberBeachReturn: () => calls.push("remember") },
+    "@/lib/consent": {
+      requestCommunityConsent: async () => { calls.push("ask"); return accepted; },
+      requireCommunityConsent: async () => { calls.push("save"); },
+    },
+  };
+  const context = { exports: {}, require: name => modules[name] };
+  vm.runInNewContext(compile(await read("../app/beach/page.tsx")), context);
+  const render = () => context.exports.default().props.children.type();
+  const choice = render().type();
+  assert.equal(elements(choice, "a")[0].props.href, "/c/home");
+  assert.deepEqual(calls, []);
+  const choose = elements(choice, "button")[0].props.onClick;
+  await choose({ currentTarget: { isConnected: true } });
+  assert.deepEqual(calls, ["ask"]);
+  assert.deepEqual(history, []);
+  accepted = true;
+  await choose({ currentTarget: { isConnected: true } });
+  assert.deepEqual(calls, ["ask", "ask", "save", "remember"]);
+  assert.deepEqual(history, ["/beach?communityId=public"]);
+  for (communityId of ["public", "my-circle"]) {
+    const scene = render();
+    assert.equal(scene.type, "scene");
+    assert.equal(scene.props.communityId, communityId);
+  }
+});
+
 function cardHarness(customCircles, publicSpace) {
   const values = [], effects = [], queued = [], requests = [], pushed = [], remembered = [], toasts = [], consents = [], saves = [];
   let cursor = 0, refresh;

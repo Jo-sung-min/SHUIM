@@ -81,7 +81,7 @@ export default function FieldSoundControl({ map, volume, open, buttonClass, onOp
       <Speaker muted={muted} /><span>현장음</span>
     </button>
     {open && (inline || portalRoot) && createPortal(<section ref={panel} id={id} className={styles.panel} data-inline={inline || undefined} style={inline ? undefined : { visibility: "hidden" }} aria-label="현장음 조절">
-      <div className={styles.heading}><div><label htmlFor={id + "-range"}>내 현장음</label><small>{map === "seahideout" ? "절벽 아래 파도 소리" : map === "beach" ? "파도 · 장작불 · 폭죽" : map === "garden" ? "연못 · 창가의 빗소리 · 폭죽" : "풀벌레 · 폭죽"}</small></div>
+      <div className={styles.heading}><div><label htmlFor={id + "-range"}>내 현장음</label><small>{map === "seahideout" ? "파도와 모닥불 소리" : map === "beach" ? "파도 · 장작불 · 폭죽" : map === "garden" ? "연못 · 창가의 빗소리 · 폭죽" : "풀벌레 · 폭죽"}</small></div>
         <output htmlFor={id + "-range"}>{valueText}</output></div>
       <div className={styles.row}><button type="button" className={styles.speaker} aria-label={muted ? "현장음 음소거 해제" : "현장음 음소거"}
         aria-pressed={muted} onClick={onToggleMute}><Speaker muted={muted} /></button>

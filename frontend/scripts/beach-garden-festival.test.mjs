@@ -20,7 +20,9 @@ const trail = await load("../lib/beach/bamboo-trail.ts", {}, [
 ]);
 const layout = await load("../lib/beach/garden-layout.ts", trail, [
   "GARDEN_PHOTO_ZONE", "GARDEN_WALK_RADIUS", "GROUND_Y", "LAKE", "insideHall", "lakeSigned", "onGardenGround", "GARDEN_POLYLINES", "onPier", "onBridge",
+  "GARDEN_NOEL_PROPS", "GARDEN_PHOTO_SITES", "GARDEN_PHOTO_FIRS",
 ]);
+const { villageDisplays } = await load("../lib/beach/garden-noel.ts", { ...trail, ...layout }, ["villageDisplays"]);
 const { buildGardenPhotoZone, gardenFestivalSites, GARDEN_FESTIVAL_RADIUS, SPRING_PHOTO_COURTS } = await load("../lib/beach/garden-photo-zone.ts", layout, ["buildGardenPhotoZone", "gardenFestivalSites", "GARDEN_FESTIVAL_RADIUS", "SPRING_PHOTO_COURTS"]);
 
 test("photo pockets wrap the walkable perimeter while preserving the lake and castle approaches", () => {
@@ -53,7 +55,7 @@ test("photo pockets wrap the walkable perimeter while preserving the lake and ca
   }
 });
 
-test("the Christmas festival remains eight draws with finite geometry and no added lights", t => {
+test("the photo sculptures use six draws with no duplicate tree or fairy-light batches", t => {
   for (const mobile of [true, false]) {
     const scene = new THREE.Scene(), photo = buildGardenPhotoZone(scene, mobile);
     let triangles = 0, meshes = 0, points = 0;
@@ -67,8 +69,8 @@ test("the Christmas festival remains eight draws with finite geometry and no add
       assert.ok(object.layers.isEnabled(2)); assert.equal(object.castShadow, false);
       resources.add(object.geometry); resources.add(object.material);
     });
-    assert.equal(meshes, 7); assert.equal(photo.root.children.length, 8);
-    assert.ok(points > 400 && points < 1000, `${points} batched fairy lights`);
+    assert.equal(meshes, 6); assert.equal(photo.root.children.length, 6);
+    assert.equal(points, 0, "the Noël batch owns the tree lights");
     assert.ok(triangles < 100000, `${triangles} festival triangles`);
     const core = scene.getObjectByName("photo-neon-core").geometry.getAttribute("position");
     for (let vertex = 0; vertex < core.count; vertex++) assert.ok(core.getY(vertex) > layout.GROUND_Y + .07, "no glowing floor outline or perimeter ribbon remains");
@@ -82,7 +84,6 @@ test("the Christmas festival remains eight draws with finite geometry and no add
       assert.ok(new THREE.Vector3().fromBufferAttribute(normals, first).dot(towardLawn) > 0, "caption fronts face visitors inside the garden, so lettering is not mirrored");
     }
     photo.applyDaylight(1);
-    assert.equal(scene.getObjectByName("garden-festival-fairy-lights").material.uniforms.uNight.value, 1);
     assert.equal(scene.getObjectByName("photo-neon-core").material.color.r, 1);
     photo.applyDaylight(NaN);
     assert.equal(scene.getObjectByName("photo-neon-halo").material.opacity, 0);
@@ -90,28 +91,26 @@ test("the Christmas festival remains eight draws with finite geometry and no add
     for (const resource of resources) resource.addEventListener("dispose", () => disposed.set(resource, disposed.get(resource) + 1));
     photo.dispose(); photo.dispose();
     assert.equal(scene.children.length, 0); assert.ok([...disposed.values()].every(count => count === 1));
-    t.diagnostic(`${mobile ? "mobile" : "desktop"}: ${meshes} meshes + one Points batch, ${triangles} triangles, ${points} fairy bulbs`);
+    t.diagnostic(`${mobile ? "mobile" : "desktop"}: ${meshes} meshes, ${triangles} triangles`);
   }
 });
 
-test("Christmas trees have dense tapered evergreen silhouettes, star toppers and elevated fairy lights", () => {
-  const scene = new THREE.Scene(), photo = buildGardenPhotoZone(scene, true);
-  scene.updateMatrixWorld(true);
-  const fir = scene.getObjectByName("photo-christmas-evergreens");
-  assert.ok(fir?.isMesh && fir.material.isMeshStandardMaterial);
-  assert.equal(photo.root.userData.christmasTrees.length, 4);
-  for (const tree of photo.root.userData.christmasTrees) {
-    const widthAt = height => {
-      const ray = new THREE.Raycaster(new THREE.Vector3(tree.x - 4, layout.GROUND_Y + height, tree.z), new THREE.Vector3(1, 0, 0), 0, 4);
-      const hit = ray.intersectObject(fir)[0];
-      assert.ok(hit, "dense evergreen foliage covers the tree body");
-      return tree.x - hit.point.x;
-    };
-    assert.ok(widthAt(tree.height * .28) > widthAt(tree.height * .84) * 1.5, "the lower boughs widen into a Christmas-tree silhouette");
-    const star = new THREE.Raycaster(new THREE.Vector3(tree.x, layout.GROUND_Y + tree.height + .27, tree.z - 1), new THREE.Vector3(0, 0, 1), 0, 2);
-    assert.ok(star.intersectObject(scene.getObjectByName("photo-neon-core")).length > 0, "each evergreen carries a solid golden star");
+test("four photo firs share the village grand-fir instances without invading a posing pad", () => {
+  const displays = villageDisplays(), sites = gardenFestivalSites();
+  assert.equal(layout.GARDEN_PHOTO_FIRS.length, 4);
+  for (const [i, fir] of layout.GARDEN_PHOTO_FIRS.entries()) {
+    const models = displays.filter(p => p.x === fir.x && p.z === fir.z);
+    assert.equal(models.length, 1);
+    assert.equal(models[0].kind, "grand-fir");
+    assert.ok(models[0].size >= 4 && Number.isFinite(models[0].yaw));
+    const own = sites[i * 2];
+    assert.ok(Math.hypot(fir.x - own.x, fir.z - own.z) < 4, "each fir frames its original sculpture");
+    assert.ok(layout.onGardenGround(fir.x, fir.z));
+    for (const pad of [...sites, ...SPRING_PHOTO_COURTS]) {
+      assert.ok(Math.hypot(fir.x - pad.x, fir.z - pad.z) > 1.7 + fir.size * .26, "clear branches at posing height");
+    }
+    assert.ok(trail.nearestOnTrail(fir.x, fir.z, layout.GARDEN_POLYLINES).distance > fir.r + 1.3);
   }
-  photo.dispose();
 });
 
 test("south court and centre lawn retain clear walking-height sightlines", () => {

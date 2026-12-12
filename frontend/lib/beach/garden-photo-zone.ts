@@ -1,13 +1,13 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { GARDEN_PHOTO_ZONE, GARDEN_WALK_RADIUS, GROUND_Y, LAKE, insideHall, lakeSigned } from "./garden-layout";
+import { GARDEN_PHOTO_SITES, GARDEN_PHOTO_ZONE, GROUND_Y, LAKE } from "./garden-layout";
 
 export interface GardenFestivalSite {
   angle: number; x: number; z: number; theme: "heart" | "moon" | "flower" | "orbit";
 }
 
 /** One circle runs through the original SOROW arch and every photo platform. */
-export const GARDEN_FESTIVAL_RADIUS = Math.hypot(GARDEN_PHOTO_ZONE.x - LAKE.x, GARDEN_PHOTO_ZONE.z - 1.75 - LAKE.z);
+export const GARDEN_FESTIVAL_RADIUS = GARDEN_PHOTO_ZONE.festivalRadius;
 
 /** Open towards the lake with room behind the subjects for the mountain panorama. */
 export const SPRING_PHOTO_COURTS = [
@@ -22,20 +22,11 @@ export const SPRING_PHOTO_COURTS = [
  * original south court as the two anchors of a continuous perimeter exhibition. */
 export function gardenFestivalSites(): GardenFestivalSite[] {
   const themes = ["heart", "moon", "flower", "orbit"] as const;
-  const radius = GARDEN_FESTIVAL_RADIUS;
-  const sites: GardenFestivalSite[] = [];
-  for (const i of [0, 2, 7, 10, 12, 14, 17]) {
-    const angle = i / 20 * Math.PI * 2;
-    const x = LAKE.x + Math.cos(angle) * radius, z = LAKE.z + Math.sin(angle) * radius;
-    if (insideHall(x, z, 6) || (z < LAKE.z && Math.abs(x) < GARDEN_PHOTO_ZONE.rx)) continue;
-    if (lakeSigned(x, z) < 5) continue;
-    sites.push({ angle, x, z, theme: themes[sites.length % themes.length] });
-  }
-  return sites;
+  return GARDEN_PHOTO_SITES.map((site, index) => ({ ...site, theme: themes[index % themes.length] }));
 }
 
-/** An open-air light exhibition. Seven merged meshes and one light-point batch;
- * light spills are flat, translucent shapes rather than extra realtime lights. */
+/** Six merged meshes for the luminous sculptures, paving and captions.
+ * The Noël village renders the shared firs, stars, fairy lights and tree pools. */
 export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
   const root = new THREE.Group();
   root.name = "garden-photo-zone";
@@ -43,12 +34,9 @@ export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
   const geometries: THREE.BufferGeometry[] = [], materials: THREE.Material[] = [];
   const tubes: THREE.BufferGeometry[] = [], halos: THREE.BufferGeometry[] = [];
   const bases: THREE.BufferGeometry[] = [], frames: THREE.BufferGeometry[] = [], spills: THREE.BufferGeometry[] = [];
-  const evergreens: THREE.BufferGeometry[] = [];
   const letteringPieces: THREE.BufferGeometry[] = [];
-  const lightPositions: number[] = [], lightColors: number[] = [], lightSizes: number[] = [];
-  const christmasTrees: { x: number; z: number; height: number }[] = [];
   const cream = 0xffe7b3, pink = 0xff94bd, lavender = 0xb8a5ff, teal = 0x8ee4d8;
-  const rearZ = GARDEN_PHOTO_ZONE.z - 1.75;
+  const rearZ = GARDEN_PHOTO_ZONE.archZ;
   const colorize = (geometry: THREE.BufferGeometry, hex: number) => {
     const color = new THREE.Color(hex), count = geometry.getAttribute("position").count;
     const data = new Float32Array(count * 3);
@@ -90,10 +78,6 @@ export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
       return [x + Math.cos(a) * r, y + Math.sin(a) * r, z];
     });
     line(points, hex, 0.022, true);
-  };
-  const lightPoint = (x: number, y: number, z: number, hex: number, size = 1) => {
-    lightPositions.push(x, GROUND_Y + y, z);
-    new THREE.Color(hex).toArray(lightColors, lightColors.length); lightSizes.push(size);
   };
   const signPiece = (width: number, height: number, x: number, y: number, z: number, yaw: number, row: number) => {
     const geometry = new THREE.PlaneGeometry(width, height), uv = geometry.getAttribute("uv");
@@ -159,7 +143,7 @@ export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
   const sites = gardenFestivalSites();
   const themeColors = { heart: pink, moon: cream, flower: teal, orbit: lavender };
   const themeRows = { heart: 1, moon: 2, flower: 3, orbit: 4 };
-  for (const [index, site] of sites.entries()) {
+  for (const site of sites) {
     const c = Math.cos(site.angle), s = Math.sin(site.angle), accent = themeColors[site.theme];
     const at = (u: number, y: number, v = 0) => new THREE.Vector3(site.x + s * u - c * v, GROUND_Y + y, site.z - c * u - s * v);
     const stroke = (points: number[][], hex: number, radius = .035, closed = false, detail = 28, withHalo = true) =>
@@ -210,69 +194,8 @@ export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
     }
     const signPosition = at(0, 4.45, 0);
     signPiece(3.7, .46, signPosition.x, signPosition.y - GROUND_Y, signPosition.z, -Math.PI / 2 - site.angle, themeRows[site.theme]);
-
-    // Full evergreen silhouettes, layered boughs and a Christmas star replace
-    // the former bare light rods. Lights wrap the foliage rather than dangling
-    // from angular branches; every tree remains in the shared material batches.
-    const tree = at(3.65, 0, .12);
-    if (index % 2 === 0 && !insideHall(tree.x, tree.z, 6) && Math.hypot(tree.x - LAKE.x, tree.z - LAKE.z) < GARDEN_WALK_RADIUS - .25) {
-      const scale = .96 + (index % 3) * .07;
-      const height = 4.04 * scale;
-      christmasTrees.push({ x: tree.x, z: tree.z, height });
-      const treePoint = (x: number, y: number, z: number) => new THREE.Vector3(tree.x + x, GROUND_Y + y, tree.z + z);
-      push(evergreens, colorize(new THREE.CylinderGeometry(.12, .19, .8 * scale, 8), 0x70513b), tree.x, .4 * scale, tree.z);
-      for (let layer = 0; layer < 5; layer++) {
-        const radius = (1.65 - layer * .29) * scale;
-        const layerHeight = (1.6 - layer * .16) * scale;
-        const bough = evergreenBoughGeometry(radius, layerHeight, index * .63 + layer * .4);
-        push(evergreens, bough, tree.x, (.4 + layer * .67) * scale, tree.z);
-      }
-      const foliageRadius = (y: number) => {
-        let radius = 0;
-        for (let layer = 0; layer < 5; layer++) {
-          const bottom = (.4 + layer * .67) * scale, h = (1.6 - layer * .16) * scale;
-          const t = (y - bottom) / h;
-          if (t >= 0 && t <= 1) radius = Math.max(radius, (1.65 - layer * .29) * scale * Math.pow(1 - t, .74));
-        }
-        return radius * 1.055 + .035;
-      };
-      const holiday = [cream, cream, cream, 0xffb54d, 0xff6f78, 0x92d5ff];
-      for (let bulb = 0; bulb < 144; bulb++) {
-        const t = bulb / 143, y = .66 * scale + t * (height - .84 * scale);
-        const a = t * Math.PI * 10 + index * .63, radius = foliageRadius(y);
-        lightPoint(tree.x + Math.cos(a) * radius, y, tree.z + Math.sin(a) * radius, holiday[bulb % holiday.length], .83);
-      }
-      const holidayStar = (x: number, y: number, z: number, radius: number) => {
-        const shape = new THREE.Shape();
-        for (let point = 0; point < 10; point++) {
-          const a = Math.PI / 2 + point * Math.PI / 5, r = radius * (point % 2 ? .43 : 1);
-          if (point === 0) shape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-          else shape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-        }
-        shape.closePath();
-        const geometry = colorize(new THREE.ExtrudeGeometry(shape, { depth: .045, bevelEnabled: false, steps: 1 }), 0xffe6a0);
-        geometry.translate(0, 0, -.0225); geometry.rotateY(-Math.PI / 2 - site.angle);
-        push(tubes, geometry, x, y, z);
-        lightPoint(x, y, z, cream, radius > .3 ? 2.2 : 1.1);
-      };
-      holidayStar(tree.x, height + .27, tree.z, .4);
-      for (let ornament = 0; ornament < 12; ornament++) {
-        const y = (.95 + ornament % 4 * .62) * scale;
-        const a = ornament * 2.39996 + index, radius = foliageRadius(y);
-        const p = treePoint(Math.cos(a) * radius, y, Math.sin(a) * radius);
-        push(evergreens, colorize(new THREE.IcosahedronGeometry(.095 + (ornament % 3) * .012, 0), [0xe9b956, 0xb93640, 0xd9d4b5][ornament % 3]), p.x, y, p.z);
-      }
-      for (const [u, y, size] of [[-1.2, 1.52, .2], [.94, 2.08, .18], [-.47, 3.05, .16]]) {
-        const p = treePoint(s * u * scale - c * .43, y * scale, -c * u * scale - s * .43);
-        holidayStar(p.x, y * scale, p.z, size);
-        const cord = new THREE.CylinderGeometry(.006, .006, .24, 4);
-        push(frames, cord, p.x, y * scale + size + .12, p.z);
-      }
-      spill(tree.x, tree.z, 4.4, cream);
-    }
   }
   root.userData.festivalSites = sites;
-  root.userData.christmasTrees = christmasTrees;
 
   const core = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
   core.name = "photo-neon-core";
@@ -282,8 +205,6 @@ export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
   stone.name = "photo-limestone";
   const brass = new THREE.MeshStandardMaterial({ color: 0xa39677, roughness: 0.4, metalness: 0.5 });
   brass.name = "photo-champagne-metal";
-  const fir = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .83, metalness: .03, emissive: 0x173e26, emissiveIntensity: .12 });
-  fir.name = "photo-christmas-evergreens";
   const wash = new THREE.ShaderMaterial({
     uniforms: { uNight: { value: 0 } }, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: "varying vec2 vUv; varying vec3 vColor; void main(){vUv=uv;vColor=color;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
@@ -299,7 +220,7 @@ export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
     if (material.transparent) mesh.renderOrder = 4;
     root.add(mesh);
   };
-  merge(bases, stone); merge(frames, brass); merge(tubes, core); merge(halos, halo); merge(spills, wash); merge(evergreens, fir);
+  merge(bases, stone); merge(frames, brass); merge(tubes, core); merge(halos, halo); merge(spills, wash);
 
   const texture = photoSignTexture(mobile);
   const sign = new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.02, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
@@ -309,19 +230,6 @@ export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
   for (const piece of letteringPieces) piece.dispose();
   const lettering = new THREE.Mesh(signGeometry, sign);
   lettering.name = "garden-photo-sign"; lettering.layers.enable(2); root.add(lettering);
-  const pointsGeometry = new THREE.BufferGeometry();
-  pointsGeometry.setAttribute("position", new THREE.Float32BufferAttribute(lightPositions, 3));
-  pointsGeometry.setAttribute("color", new THREE.Float32BufferAttribute(lightColors, 3));
-  pointsGeometry.setAttribute("aSize", new THREE.Float32BufferAttribute(lightSizes, 1));
-  pointsGeometry.computeBoundingSphere(); geometries.push(pointsGeometry);
-  const pointsMaterial = new THREE.ShaderMaterial({
-    uniforms: { uNight: { value: 0 } }, vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending,
-    vertexShader: "attribute float aSize; varying vec3 vColor; void main(){vColor=color;vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;gl_PointSize=clamp(aSize*110./max(1.,-p.z),1.5,14.);}",
-    fragmentShader: "uniform float uNight; varying vec3 vColor; void main(){float r=length(gl_PointCoord-.5)*2.;if(r>1.)discard;float core=1.-smoothstep(.12,.45,r);float halo=pow(max(0.,1.-r),2.);gl_FragColor=vec4(mix(vColor,vec3(1.),core*.65),(core*.9+halo*.7)*(.18+uNight*.82));}",
-  });
-  pointsMaterial.name = "photo-tree-fairy-lights"; materials.push(pointsMaterial);
-  const points = new THREE.Points(pointsGeometry, pointsMaterial);
-  points.name = "garden-festival-fairy-lights"; points.layers.enable(2); points.renderOrder = 5; root.add(points);
   let disposed = false;
   return {
     root,
@@ -330,9 +238,8 @@ export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
       core.color.setScalar(0.58 + night * 0.42);
       halo.opacity = night * 0.14;
       wash.uniforms.uNight.value = night;
-      pointsMaterial.uniforms.uNight.value = night;
       sign.color.setScalar(0.66 + night * 0.34);
-      fir.emissiveIntensity = .12 + night * .35;
+      stone.emissive.setHex(0xb0a59a).multiplyScalar(night * .18);
     },
     dispose() {
       if (disposed) return;
@@ -345,38 +252,6 @@ export function buildGardenPhotoZone(parent: THREE.Object3D, mobile: boolean) {
   };
 }
 
-/** Rounded, scalloped bough skirts give the firs a dense evergreen silhouette
- * instead of a stack of perfectly straight cones or exposed wire branches. */
-function evergreenBoughGeometry(radius: number, height: number, phase: number): THREE.BufferGeometry {
-  const segments = 32, rows = 4;
-  const positions: number[] = [], colors: number[] = [], uv: number[] = [], indices: number[] = [];
-  const color = new THREE.Color();
-  for (let row = 0; row <= rows; row++) {
-    const t = row / rows;
-    for (let segment = 0; segment <= segments; segment++) {
-      const a = segment / segments * Math.PI * 2;
-      const fringe = 1 + (.035 * Math.sin(a * 7 + phase) + .028 * Math.sin(a * 13 - phase)) * t * t;
-      const r = radius * Math.pow(Math.max(.008, t), .74) * fringe;
-      const y = height * (1 - t) + Math.sin(a * 11 + phase) * height * .045 * Math.pow(t, 5);
-      positions.push(Math.cos(a) * r, y, Math.sin(a) * r); uv.push(segment / segments, 1 - t);
-      color.setHSL(.405 + Math.sin(a * 3 + phase) * .012, .4, .14 + (1 - t) * .09 + Math.sin(a * 5 + phase) * .017);
-      color.toArray(colors, colors.length);
-      if (row < rows && segment < segments) {
-        const current = row * (segments + 1) + segment, next = current + segments + 1;
-        indices.push(current, current + 1, next + 1, current, next + 1, next);
-      }
-    }
-  }
-  const centre = positions.length / 3;
-  positions.push(0, 0, 0); colors.push(.022, .055, .032); uv.push(.5, .5);
-  for (let segment = 0; segment < segments; segment++) indices.push(centre, rows * (segments + 1) + segment, rows * (segments + 1) + segment + 1);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  geometry.setIndex(indices); geometry.computeVertexNormals();
-  return geometry;
-}
 
 function photoSignTexture(mobile: boolean): THREE.Texture {
   if (typeof document === "undefined") return new THREE.Texture();

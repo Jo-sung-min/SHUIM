@@ -166,8 +166,15 @@ public class BeachRoom {
         new Pavilion("baikal-aurora-hearth", 64.6, -199.6, 0, -1, BAIKAL_HEARTH_SEAT_LOCAL, BeachMap.BAIKAL),
         new Pavilion("baikal-aurora-chair", 69.4, -188.8, 1, 0, BAIKAL_CHAIR_SEAT_LOCAL, BeachMap.BAIKAL),
         new Pavilion("baikal-aurora-porch", 73.4, -191.6, 1, 0, BAIKAL_PORCH_SEAT_LOCAL, BeachMap.BAIKAL),
+        // Match sea-hideout-layout.ts. The daybed faces east, the other local axes face the sea (-Z).
         new Pavilion("seahideout-window-bench", -2.7, -0.87, 0, -1,
-            new double[][]{{-0.8, 0, 0, 1}, {0.8, 0, 0, 1}}, BeachMap.SEA_HIDEOUT));
+            new double[][]{{-0.8, 0, 0, 1}, {0.8, 0, 0, 1}}, BeachMap.SEA_HIDEOUT),
+        new Pavilion("seahideout-daybed", -5.10, 1.90, 1, 0,
+            new double[][]{{-.70, 0, -.18, 1}, {.70, 0, -.42, 1}}, BeachMap.SEA_HIDEOUT),
+        new Pavilion("seahideout-quilt", -1.265, 5.03, 0, -1,
+            new double[][]{{-.785, 0, 0, 1}, {.785, 0, 0, 1}}, BeachMap.SEA_HIDEOUT),
+        new Pavilion("seahideout-hearth", .45, 1.90, 0, -1,
+            new double[][]{{-.67, .02, .98, 1.54}, {.67, -.02, -.36, 1.58}}, BeachMap.SEA_HIDEOUT));
     private record RestSpot(String id, double x, double z, int capacity, boolean bed) {
         boolean hotel() { return HOTEL_DAWN_SPOT.equals(id) || HOTEL_DUSK_SPOT.equals(id); }
         boolean chaise() { return HOTEL_DAWN_CHAISE.equals(id) || HOTEL_DUSK_CHAISE.equals(id); }

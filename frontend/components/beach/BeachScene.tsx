@@ -10,6 +10,7 @@ import { BeachGone, BeachUnavailable, BeachCooldown, enterBeach, leaveBeach, sus
 import { attachBeachLifecycle, beachTickDelay, forgetBeachVisit, readBeachVisit, sameBeachRoster, sameFireDisplay, saveBeachVisit, type SavedBeachVisit } from "@/lib/beach/continuity";
 import { hourLabel, hourOverride, rainOverride } from "@/lib/beach/daylight";
 import { ONSEN_SEATS_PER_BATH } from "@/lib/beach/onsen-rest";
+import { isHideoutSpot } from "@/lib/beach/sea-hideout-layout";
 import { BEACH_CHARACTERS, characterAfterEntry, characterSkin, savedCharacter, saveCharacter, savedChibi, saveChibi, type BeachCharacter } from "@/lib/beach/appearance";
 import { fetchMe } from "@/lib/auth";
 import type { ChibiPreview } from "@/lib/chibi/beach-preview";
@@ -35,6 +36,8 @@ import GardenPondControls from "./GardenPondControls";
 import BaikalJourney from "./BaikalJourney";
 import BambooFestivalControls from "./BambooFestivalControls";
 import BambooBulletin from "./BambooBulletin";
+import { Lantern, WriteWish } from "./StarlightGarden";
+import type { StarlightEngine } from "@/lib/beach/starlight-garden";
 import type { BambooNote } from "@/lib/beach/bamboo-notes";
 import FieldSoundControl from "./FieldSoundControl";
 import RoomMusicControls from "./RoomMusicControls";
@@ -57,6 +60,15 @@ const EMPTY_ONSEN: OnsenState = { inWater: false, canSit: false, canFloat: false
 const EMPTY_PAVILION: PavilionState = { near: false, seated: false, occupied: 0, capacity: 6, available: false, spotId: null, name: "", kind: "pavilion" };
 const EMPTY_BUNKER: BunkerState = { bunkerId: null, nearId: null, name: "", inside: false, ladderNear: false, sofaNear: false, seated: false, spotId: null, gameNearId: null, bookNear: false, occupied: 0, capacity: 21, available: false };
 type SkyPhase = "walking" | "joining" | "standing";
+
+function blanketAction(seat: PavilionState, phase: SkyPhase | null, enabled: boolean) {
+  if (phase === "standing") return "이불 걷는 중…";
+  if (phase === "joining") return "이불 두르는 중…";
+  if (seat.seated) return "이불 걷고 일어나기";
+  if (!enabled) return "자리 준비 중";
+  if (seat.occupied >= seat.capacity) return "자리 없음";
+  return seat.available ? "이불 두르고 앉기" : "빈자리로 다가가기";
+}
 
 /** 마지막에 고른 시점 (기기별로 기억) */
 function savedView(): ViewMode {
@@ -205,6 +217,13 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
     return () => window.clearTimeout(timer);
   }, [flightUntil]);
   const [nearGuestbook, setNearGuestbook] = useState(false);
+  const [portalRange, setPortalRange] = useState<"far" | "near" | "gate">("far");
+  const [gardenOpen, setGardenOpen] = useState(false);
+  const gardenRef = useRef<StarlightEngine | null>(null);
+  const [gardenStatus, setGardenStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [nearWishTree, setNearWishTree] = useState(false);
+  const [writingWish, setWritingWish] = useState(false);
+  const [wishFlying, setWishFlying] = useState(false);
   const [guestbookInSight, setGuestbookInSight] = useState(false);
   const displayNotes = useCallback((notes: readonly BambooNote[]) => engineRef.current?.setGuestbookEntries(notes), []);
   const [guestbookOpen, setGuestbookOpen] = useState(false);
@@ -451,7 +470,29 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
   useEffect(() => { if (hudHidden || photo || phase !== "ready" || lost || mapId === "uyuni") setFieldOpen(false); }, [hudHidden, photo, phase, lost, mapId]);
   // Only a board that is really on screen may take the controls away.
   const boardPanelOpen = boardTableId !== null && boardGames.some(board => board.id === boardTableId);
-  const controlsPaused = bookOpen || boardPanelOpen || Boolean(photo) || Boolean(orb.found) || fieldOpen || guestbookOpen || characterPickerOpen || lightingOpen || momentOpen || momentBusy || bunkerBusy !== null || (!hudHidden && selected !== null) || powderOpen || powderPhase === "adding" || skyPhase === "joining" || skyPhase === "standing" || safetyTarget !== null;
+  const otherControlsPaused = bookOpen || boardPanelOpen || Boolean(photo) || Boolean(orb.found) || fieldOpen || guestbookOpen || characterPickerOpen || lightingOpen || momentOpen || momentBusy || bunkerBusy !== null || (!hudHidden && selected !== null) || powderOpen || powderPhase === "adding" || skyPhase === "joining" || skyPhase === "standing" || safetyTarget !== null;
+  const portalAvailable = phase === "ready" && mapId === "bamboo";
+  const inGarden = portalAvailable && gardenOpen;
+  const gardenBusy = inGarden && gardenStatus !== "ready";
+  const controlsPaused = otherControlsPaused || gardenBusy || (inGarden && (writingWish || menuOpen || actionsOpen));
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!inGarden || !engine) return;
+    let live = true;
+    const fail = () => { if (live) setGardenStatus("error"); };
+    import("@/lib/beach/starlight-garden").then(({ createStarlightGarden }) => {
+      if (!live) return;
+      gardenRef.current = engine.beginStarlight(createStarlightGarden, {
+        onError: fail, onNearTree: setNearWishTree, onFlight: setWishFlying,
+      });
+      setGardenStatus(gardenRef.current ? "ready" : "error");
+    }).catch(fail);
+    return () => {
+      live = false;
+      gardenRef.current = null;
+      engine.endStarlight();
+    };
+  }, [inGarden]);
   useEffect(() => {
     engineRef.current?.setInputPaused(controlsPaused);
     controlsPausedRef.current = controlsPaused;
@@ -648,6 +689,7 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
     const sameAccount = meRef.current?.id === entered.me.id;
     const camera = sameAccount ? engine.getContinuityView() : undefined;
     if (!sameAccount) {
+      if (mapId === "bamboo") { setGardenOpen(false); setPortalRange("far"); }
       pendingCareRef.current = null;
       careBusyRef.current = false;
       setCareBusy(false);
@@ -836,6 +878,7 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
     lastTickStartedRef.current = 0;
     remoteMovingRef.current = false;
     setPhase("loading"); setError(""); setCount(null); setCommunity(null);
+    setGardenOpen(false); setPortalRange("far");
     musicSnapshotRef.current = null; setMusicSnapshot(null); setMusicControl(false);
     toyRequestRef.current = null; setToyBusy(false); setFestival(undefined); setGuestbookOpen(false); setNearGuestbook(false); setFlightUntil(0);
     setGuestbookInSight(false);
@@ -949,6 +992,7 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
             onBenchAction: () => benchActionRef.current(),
             onPavilionChange: (state) => setPavilion(state),
             onGuestbookRangeChange: setNearGuestbook,
+            onPortalRangeChange: setPortalRange,
             onGuestbookInSight: setGuestbookInSight,
             onPavilionAction: () => pavilionActionRef.current(),
             onBoatChange: (state) => setBoat(state),
@@ -1326,7 +1370,9 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
   const toggleStargazing = async (spotId = "starlight") => {
     const engine = engineRef.current;
     const isBench = spotId === "fire-benches";
-    const isPavilion = spotId.startsWith("pavilion-") || spotId.startsWith("hall-tier-") || spotId.startsWith("pond-bench-") || spotId.startsWith("cloud-pool-") || spotId === "cloud-lounge" || spotId.startsWith("baikal-") || spotId === "seahideout-window-bench";
+    const blanket = spotId.startsWith("seahideout-");
+    if (blanket && (mapId !== "seahideout" || !isHideoutSpot(spotId))) return;
+    const isPavilion = spotId.startsWith("pavilion-") || spotId.startsWith("hall-tier-") || spotId.startsWith("pond-bench-") || spotId.startsWith("cloud-pool-") || spotId === "cloud-lounge" || spotId.startsWith("baikal-") || blanket;
     const isOnsenSeat = spotId === "onsen-benches", isOnsenFloat = spotId === "onsen-float";
     const isOnsen = isOnsenSeat || isOnsenFloat;
     const isBed = !isBench && !isOnsen && !isPavilion && spotId !== "starlight";
@@ -1341,9 +1387,10 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
     }
     if (isPavilion && !pavilionSeated) {
       const nearby = engine.getPavilionState();
-      if (!nearby.near || !nearby.available) {
-        const message = spotId === "seahideout-window-bench"
-          ? nearby.near ? "가까운 창가 자리에 누군가 앉아 있어요." : "작은 창 앞 벤치로 다가가 주세요."
+      if (!nearby.near || !nearby.available || (blanket && nearby.spotId !== spotId)) {
+        const message = blanket
+          ? nearby.near && nearby.spotId === spotId && nearby.occupied >= nearby.capacity
+            ? "두 자리가 모두 찼어요. 다른 이불 자리에서 쉬어 가요." : "빈 이불 자리로 조금 더 다가가 주세요."
           : spotId.startsWith("cloud-pool-")
           ? nearby.near ? "가까운 자리가 찼어요. 온천의 다른 쪽에서 쉬어가요." : "온천 가장자리 가까이에서 몸을 담글 수 있어요."
           : spotId === "cloud-lounge" ? nearby.near ? "가까운 자리가 찼어요. 소파의 다른 자리로 가 주세요." : "리조트 소파 가까이에서 앉을 수 있어요."
@@ -1678,28 +1725,30 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
   const onsenPhase = restActionSpot?.startsWith("onsen-") ? skyPhase : null;
   const onsenResting = onsen.sitting || onsen.floating;
   const onsenContextVisible = mapId === "beach" && (onsenEnabled || onsenResting) && (onsen.inWater || onsenResting || Boolean(onsenPhase));
-  const pavilionPhase = restActionSpot?.startsWith("pavilion-") || restActionSpot?.startsWith("hall-tier-") || restActionSpot?.startsWith("pond-bench-") || restActionSpot?.startsWith("cloud-pool-") || restActionSpot === "cloud-lounge" || restActionSpot?.startsWith("baikal-") || restActionSpot === "seahideout-window-bench" ? skyPhase : null;
-  const pavilionContextVisible = (mapId === "bamboo" || mapId === "garden" || mapId === "cloudspa" || mapId === "baikal" || mapId === "seahideout") && (pavilion.near || pavilion.seated || Boolean(pavilionPhase)) && !boat?.riding;
+  const pavilionPhase = restActionSpot?.startsWith("pavilion-") || restActionSpot?.startsWith("hall-tier-") || restActionSpot?.startsWith("pond-bench-") || restActionSpot?.startsWith("cloud-pool-") || restActionSpot === "cloud-lounge" || restActionSpot?.startsWith("baikal-") || isHideoutSpot(restActionSpot) ? skyPhase : null;
+  const pavilionContextVisible = !inGarden && (mapId === "bamboo" || mapId === "garden" || mapId === "cloudspa" || mapId === "baikal" || mapId === "seahideout") && (pavilion.near || pavilion.seated || Boolean(pavilionPhase)) && !boat?.riding;
   const boatContextVisible = mapId === "garden" && Boolean(boat && (boat.near || boat.riding)) && !pavilion.seated;
   const baikalSeat = mapId === "baikal", cloudPool = pavilion.kind === "pool", cloudLounge = pavilion.kind === "lounge" && !baikalSeat;
   const seatNoun = cloudPool ? "온천" : pavilion.kind === "lounge" ? "소파" : pavilion.kind === "hearth" ? "방석" : pavilion.kind === "deck" ? "전망대" : pavilion.kind === "bench" ? "벤치" : pavilion.kind === "hall" ? "자리" : "정자";
-  const bambooPlace = mapId === "bamboo" ? pavilion.name || seatNoun : null;
+  const blanketSeat = mapId === "seahideout";
+  const seatPlace = blanketSeat ? pavilion.name || "이불 자리" : mapId === "bamboo" ? pavilion.name || seatNoun : null;
   // The cabin's seats each look at something different: the glass wall, the stove, or the storm from under the eave.
   const baikalView = pavilion.spotId?.endsWith("-side") || pavilion.kind === "hearth" ? "fire" : pavilion.kind === "bench" ? "porch" : "window";
-  const pavilionTitle = pavilionPhase === "standing" ? cloudPool ? "온천에서 나오는 중…" : "일어나는 중" : pavilion.seated ? cloudPool ? "온천에서 나오기" : cloudLounge || baikalSeat ? `${seatNoun}에서 일어나기` : "일어나기" : pavilionPhase === "joining" ? "준비 중…" : !pavilion.available ? "자리 없음" : cloudPool ? "온천에 몸 담그기" : cloudLounge ? "소파에 앉기" : baikalSeat ? pavilion.kind === "hearth" ? "난롯가에 앉기" : `${seatNoun}에 앉기` : mapId === "seahideout" ? "창가에 앉기" : "앉기";
-  const pavilionDetail = pavilion.seated
+  const pavilionTitle = blanketSeat ? blanketAction(pavilion, pavilionPhase, pavilionEnabled)
+    : pavilionPhase === "standing" ? cloudPool ? "온천에서 나오는 중…" : "일어나는 중" : pavilion.seated ? cloudPool ? "온천에서 나오기" : cloudLounge || baikalSeat ? `${seatNoun}에서 일어나기` : "일어나기" : pavilionPhase === "joining" ? "준비 중…" : !pavilion.available ? "자리 없음" : cloudPool ? "온천에 몸 담그기" : cloudLounge ? "소파에 앉기" : baikalSeat ? pavilion.kind === "hearth" ? "난롯가에 앉기" : `${seatNoun}에 앉기` : "앉기";
+  const pavilionDetail = blanketSeat ? `${seatPlace} · ${pavilionTitle}` : pavilion.seated
     ? (cloudPool ? `${pavilion.name} · 따뜻한 물에 몸을 맡기는 중` : cloudLounge ? "먹구름 리조트의 포근한 소파에서 쉬는 중"
       : baikalSeat ? (baikalView === "fire" ? `${pavilion.name} · 벽난로 불빛을 쬐며 쉬는 중` : baikalView === "porch" ? `${pavilion.name} · 처마 밑에서 눈보라 치는 호수를 바라보는 중` : `${pavilion.name} · 창 너머 눈보라 치는 얼음 호수를 바라보는 중`)
-      : mapId === "seahideout" ? "작은 창 너머로 파도가 밀려오는 중" : pavilion.kind === "bench" ? "나란히 앉아 연못을 바라보는 중" : pavilion.kind === "deck" ? `${pavilion.name}에서 도시 불빛을 바라보는 중` : pavilion.kind === "hall" ? (rain > 0.05 ? `${pavilion.name} · 비 내리는 호수를 바라보며 머무는 중` : `${pavilion.name} · 통창 너머 호수를 바라보는 중`) : `${pavilion.name}에 걸터앉아 숲을 바라보는 중`)
+      : pavilion.kind === "bench" ? "나란히 앉아 연못을 바라보는 중" : pavilion.kind === "deck" ? `${pavilion.name}에서 도시 불빛을 바라보는 중` : pavilion.kind === "hall" ? (rain > 0.05 ? `${pavilion.name} · 비 내리는 호수를 바라보며 머무는 중` : `${pavilion.name} · 통창 너머 호수를 바라보는 중`) : `${pavilion.name}에 걸터앉아 숲을 바라보는 중`)
     : !pavilionEnabled ? "앉을 자리를 준비하고 있어요"
-    : !pavilion.available ? (cloudPool ? "온천의 다른 쪽으로 다가가 주세요" : cloudLounge ? "소파의 다른 자리로 가 주세요" : mapId === "seahideout" ? "창가의 빈자리로 다가가 주세요" : baikalSeat ? "다른 자리로 가 주세요" : pavilion.kind === "bench" ? "다른 벤치에서 쉬어가요" : pavilion.kind === "deck" ? "의자의 다른 자리로 가 주세요" : pavilion.kind === "hall" ? "벤치의 다른 자리로 가 주세요" : "마루의 다른 쪽으로 가 주세요")
+    : !pavilion.available ? (cloudPool ? "온천의 다른 쪽으로 다가가 주세요" : cloudLounge ? "소파의 다른 자리로 가 주세요" : baikalSeat ? "다른 자리로 가 주세요" : pavilion.kind === "bench" ? "다른 벤치에서 쉬어가요" : pavilion.kind === "deck" ? "의자의 다른 자리로 가 주세요" : pavilion.kind === "hall" ? "벤치의 다른 자리로 가 주세요" : "마루의 다른 쪽으로 가 주세요")
     : cloudPool ? `${pavilion.name} · 구름 위에서 도시의 불빛을 바라봐요` : cloudLounge ? "먹구름 리조트에서 편안하게 쉬어가요"
     : baikalSeat ? (baikalView === "fire" ? `${pavilion.name} · 벽난로 앞에서 불을 쬐어요` : baikalView === "porch" ? `${pavilion.name} · 처마 밑에서 눈보라를 바라봐요` : `${pavilion.name} · 창 너머 얼음 호수와 눈보라를 바라봐요`)
-    : mapId === "seahideout" ? "창가 벤치에서 먼바다를 바라봐요" : pavilion.kind === "bench" ? "둘이 나란히 · 소원동전과 작은 오리" : pavilion.kind === "deck" ? `${pavilion.name} · 난간 앞 의자에 앉아 야경을 봐요` : pavilion.kind === "hall" ? `${pavilion.name} · 벤치에 앉아 통창 너머 호수를 봐요` : `${pavilion.name} · 마루 끝에 걸터앉아 쉬어요`;
+    : pavilion.kind === "bench" ? "둘이 나란히 · 소원동전과 작은 오리" : pavilion.kind === "deck" ? `${pavilion.name} · 난간 앞 의자에 앉아 야경을 봐요` : pavilion.kind === "hall" ? `${pavilion.name} · 안락의자에 앉아 통창 너머 호수를 봐요` : `${pavilion.name} · 마루 끝에 걸터앉아 쉬어요`;
   const boatTitle = !boat ? "" : !boat.riding ? "나룻배 타기" : boat.docked ? "내리기" : boat.alightArmed ? "내리기 취소" : "내리기 예약";
   const restContextVisible = !bunker.inside && !bench.seated && !pavilion.seated && !onsenResting && !onsenPhase && (lying || (Boolean(skyPhase) && !benchPhase && !pavilionPhase) || Boolean(activeBed?.near) || stargazing.near);
   const walking = skyPhase === "walking" || (!bench.seated && (woodBusy || powderPhase === "walking"));
-  const guestbookVisible = mapId === "bamboo" && nearGuestbook && Boolean(ticketRef.current);
+  const guestbookVisible = mapId === "bamboo" && !inGarden && nearGuestbook && Boolean(ticketRef.current);
   const myBoardPid = meRef.current?.pid ?? null;
   const seatedBoard = myBoardPid ? boardGames.find(board => board.black?.pid === myBoardPid || board.white?.pid === myBoardPid) ?? null : null;
   const reachableBoardId = bunker.gameNearId ?? seatedBoard?.id ?? null;
@@ -1724,8 +1773,11 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
   const bunkerContextVisible = mapId === "uyuni" && (bunker.inside ? bunker.ladderNear || bunker.sofaNear || bunker.seated || bunker.bookNear || reachableBoard !== null : bunker.nearId !== null);
   const bunkerTravel = bunkerBusy === "enter" || bunkerBusy === "exit";
   // 구슬은 서 있을 때, 손 닿는 곳에 있을 때만 주울 수 있다
-  const orbContextVisible = orb.near && !lying && !bench.seated && !pavilion.seated && !onsen.sitting && !bunker.inside && !boat?.riding && !rest?.seated;
-  const contextVisible = orbContextVisible || bunkerContextVisible || restContextVisible || benchContextVisible || onsenContextVisible || pavilionContextVisible || boatContextVisible || guestbookVisible || (!bunker.inside && Boolean(rest)) || walking;
+  const orbContextVisible = !inGarden && orb.near && !lying && !bench.seated && !pavilion.seated && !onsen.sitting && !bunker.inside && !boat?.riding && !rest?.seated;
+  const portalVisible = portalAvailable && !inGarden && portalRange !== "far" && Boolean(ticketRef.current)
+    && !controlsPaused && !menuOpen && !actionsOpen && !lost && !capturing && !orb.busy && !pavilion.seated;
+  const wishVisible = inGarden && !controlsPaused && (nearWishTree || wishFlying);
+  const contextVisible = inGarden ? wishVisible : portalVisible || orbContextVisible || bunkerContextVisible || restContextVisible || benchContextVisible || onsenContextVisible || pavilionContextVisible || boatContextVisible || guestbookVisible || (!bunker.inside && Boolean(rest)) || walking;
   const fireContextVisible = mapId === "beach" && fireEnabled && nearFire && !lying && !characterPickerOpen && Boolean(fire && meRef.current);
   const joystickVisible = phase === "ready" && !photo && !bookOpen && (!actionsOpen || hudHidden) && (!selected || hudHidden)
     && !characterPickerOpen && !lightingOpen && !powderOpen && powderPhase !== "adding" && (!lying || onsen.floating)
@@ -1800,12 +1852,20 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
   </div>;
 
   return (
+    <>
+    {inGarden && writingWish && <WriteWish onCancel={() => setWritingWish(false)} onSend={text => {
+      gardenRef.current?.releaseWish(text);
+      setWritingWish(false);
+    }} />}
     <div className={styles.root} data-map={mapId} data-night={nightControls} data-context-row={!hudHidden && phase === "ready" && (contextVisible || fireContextVisible) && !characterPickerOpen && !powderOpen} inert={Boolean(photo) || Boolean(orb.found)}>
-      <canvas ref={canvasRef} className={styles.canvas} aria-label={`${shared ? `누구나 함께 쉬는 ${map.name}` : `${community?.name ?? "소로우"}의 프라이빗 ${map.name}`} (${view === "first" ? "1인칭" : "3인칭"})`} />
+      <canvas ref={canvasRef} className={styles.canvas} aria-label={inGarden ? "별빛 정원 산책" : `${shared ? `누구나 함께 쉬는 ${map.name}` : `${community?.name ?? "소로우"}의 프라이빗 ${map.name}`} (${view === "first" ? "1인칭" : "3인칭"})`} />
       {flash && <div key={flash.id} className={`${styles.flash} ${styles[flash.kind]}`} aria-hidden="true" onAnimationEnd={() => setFlash(null)} />}
 
       <div className={styles.top} hidden={hudHidden} inert={bunkerTravel}>
-        <Link href={returnHref} onClick={exitRoom} className={styles.glass + " " + styles.exitButton} aria-label={`${map.name} 나가기`}><IconChevronL />나가기</Link>
+        {inGarden ? <button type="button" className={styles.glass + " " + styles.exitButton} aria-label="별빛 정원 나가기 · 대나무숲으로 돌아가기"
+          onClick={() => { setActionsOpen(false); setCarePrompt(null); changeMenu(false); engineRef.current?.select(null); setGardenOpen(false); }}>
+          <IconChevronL />나가기
+        </button> : <Link href={returnHref} onClick={exitRoom} className={styles.glass + " " + styles.exitButton} aria-label={`${map.name} 나가기`}><IconChevronL />나가기</Link>}
         {statusPill}
         {phase === "ready" && <BeachMenu open={menuOpen} onOpenChange={changeMenu} label={`${map.name} 메뉴`}>
             {fieldSoundTool}
@@ -1819,7 +1879,11 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
           </BeachMenu>}
       </div>
 
-      {community && !hudHidden && !lightingOpen && phase === "ready" && intro !== "hidden" && <div className={`${styles.place} ${intro === "leaving" ? styles.placeLeaving : ""}`} aria-hidden={intro === "leaving"}>
+      {gardenBusy && <div className={styles.center} role="status">
+        <p>{gardenStatus === "loading" ? "별빛 정원에 불을 켜고 있어요" : "정원을 열지 못했어요. 잠시 후 다시 시도해 주세요."}</p>
+        {gardenStatus === "error" && <button className={styles.glass} onClick={() => setGardenOpen(false)}>대나무숲으로 돌아가기</button>}
+      </div>}
+      {!inGarden && community && !hudHidden && !lightingOpen && phase === "ready" && intro !== "hidden" && <div className={`${styles.place} ${intro === "leaving" ? styles.placeLeaving : ""}`} aria-hidden={intro === "leaving"}>
         <span>{shared ? <IconUsers /> : <IconLock />}{mapEyebrow(mapId, shared)}</span>
         <h1>{community.name} {map.name}</h1>
         <p>{map.welcome}</p>
@@ -1831,7 +1895,7 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
 
       {joystickVisible && <Joystick onMove={(x, y) => engineRef.current?.setMove(x, y)} />}
 
-      <div className={styles.bottomHud} data-lying={lying} data-movement={Boolean(joystickVisible)} hidden={hudHidden || phase !== "ready" || Boolean(photo)} inert={bunkerTravel}>
+      <div className={styles.bottomHud} data-lying={lying} data-movement={Boolean(joystickVisible)} hidden={hudHidden || phase !== "ready" || Boolean(photo)} inert={bunkerTravel || gardenBusy}>
         {lost && <p className={styles.dockNotice} role="status">연결 중…</p>}
         <section id={actionTrayId} className={styles.actionTray} hidden={!actionsOpen} aria-label={`${map.name} 행동`}>
           <button type="button" className={styles.actionArrow} aria-label="이전 행동 보기" aria-controls={actionTrayId + "-list"} disabled={!actionOverflow.previous} onClick={() => scrollActions(-1)}><IconChevronL /></button>
@@ -1840,6 +1904,11 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
           </div>}
           <div ref={actionScrollRef} id={carePrompt ? undefined : actionTrayId + "-list"} className={styles.actionScroll} hidden={Boolean(carePrompt)} role="group" aria-label={selected ? `${selected.nick}님에게 할 수 있는 행동` : "할 수 있는 행동"} tabIndex={0}>
             {selected && <button type="button" className={styles.actionTile + " " + styles.personTile} aria-label={`${selected.nick}님에게 · 다른 사람 고르기`} onClick={() => { engineRef.current?.select(null); setCarePrompt("wave"); }}><span className={styles.actionIcon}><IconUser /></span><strong>{selected.nick}</strong></button>}
+            {inGarden && !selected && (["entrance", "tree"] as const).map(place => <button key={place} type="button" className={styles.actionTile}
+              onClick={() => { gardenRef.current?.jump(place); setActionsOpen(false); haptic(); }}>
+              <span className={styles.actionIcon}>{place === "tree" ? <Lantern /> : <IconSparkle />}</span>
+              <strong>{place === "tree" ? "소원나무" : "정원 입구"}</strong>
+            </button>)}
             {mapId === "bamboo" && festival && !selected && <BambooFestivalControls held={festival.held} inFlight={Date.now() < flightUntil}
               disabled={lost || toyBusy} onChoose={choice => void useFestivalToy(choice)} />}
             {mapId === "uyuni" && momentsEnabled && !bunker.inside && <UyuniMomentControls
@@ -1860,6 +1929,19 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
         <div className={styles.contextRow}>
         <button type="button" className={styles.hideHud} aria-label="화면 버튼 숨기기" disabled={capturing} onClick={hideHud}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 3l18 18M9.5 5.7A11 11 0 0 1 12 5.4c6 0 9.5 6.6 9.5 6.6a17 17 0 0 1-3.3 4M14.2 18.4a11 11 0 0 1-2.2.2C6 18.6 2.5 12 2.5 12a17 17 0 0 1 3.2-4M10 10a3 3 0 0 0 4 4" /></svg></button>
         <div className={styles.contextActions} role="group" aria-label="지금 할 수 있는 행동" tabIndex={0} hidden={!(contextVisible || fireContextVisible) || characterPickerOpen || powderOpen}>
+          {portalVisible && <button type="button" className={styles.contextButton} aria-label="별빛 정원 들어가기" onClick={() => {
+            haptic();
+            setGardenStatus("loading"); setNearWishTree(false); setWishFlying(false); setWritingWish(false);
+            setGardenOpen(true);
+          }}>
+            <span className={styles.contextIcon}><IconSparkle /></span>
+            <span className={styles.contextCopy}><strong>별빛 정원 들어가기</strong></span>
+          </button>}
+          {wishVisible && <button type="button" className={styles.contextButton} aria-haspopup={wishFlying ? undefined : "dialog"}
+            onClick={() => { haptic(); if (wishFlying) gardenRef.current?.endFlight(); else setWritingWish(true); }}>
+            <span className={styles.contextIcon}>{wishFlying ? <IconLeaf /> : <Lantern />}</span>
+            <span className={styles.contextCopy}><strong>{wishFlying ? "산책으로 돌아가기" : "소원을 빌어보자"}</strong></span>
+          </button>}
           {orbContextVisible && <button type="button" className={styles.contextButton + " " + styles.orbButton} aria-label="반짝이는 것 주워 보기" disabled={orb.busy || lost || Boolean(skyPhase)} onClick={() => void orb.pick()}>
             <span className={styles.contextIcon}><IconSparkle /></span>
             <span className={styles.contextCopy}><strong>{orb.busy ? "줍는 중…" : "주워 보기"}</strong></span>
@@ -1883,11 +1965,11 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
             <span className={styles.contextCopy}><strong>{benchPhase === "standing" ? "일어나는 중" : bench.seated ? "일어나기" : benchPhase === "joining" ? "준비 중…" : !bench.available ? "자리 없음" : "앉기"}</strong></span>
             <span className={styles.contextCount} aria-label={`벤치 12석 중 ${bench.occupied}석 사용 중`}>{bench.occupied}/{bench.capacity}</span>
           </button>}
-          {pavilionContextVisible && !lying && <button type="button" className={bambooPlace ? styles.contextButton + " " + styles.bambooSeat : styles.contextButton} title={pavilionDetail} disabled={Boolean(skyPhase) || pondBusy !== null || lost || (!pavilion.seated && (!pavilionEnabled || !pavilion.available))} aria-pressed={pavilion.seated} aria-keyshortcuts="E" onClick={() => { const spot = pavilion.spotId; if (spot) void toggleStargazing(spot); }}>
+          {pavilionContextVisible && !lying && <button type="button" className={seatPlace ? styles.contextButton + " " + styles.bambooSeat : styles.contextButton} title={pavilionDetail} disabled={Boolean(skyPhase) || pondBusy !== null || lost || (!pavilion.seated && (!pavilionEnabled || !pavilion.available))} aria-pressed={pavilion.seated} aria-keyshortcuts="E" onClick={() => { const spot = pavilion.spotId; if (spot) void toggleStargazing(spot); }}>
             <span className={styles.contextIcon}>{pavilion.seated ? <IconStand /> : <IconSeat />}</span>
-            {bambooPlace ? <span className={styles.contextCopy}>
-              <strong>{bambooPlace}</strong>
-              <span>{pavilionTitle}{!pavilion.seated && pavilion.available && !pavilionPhase &&
+            {seatPlace ? <span className={styles.contextCopy}>
+              <strong>{blanketSeat ? pavilionTitle : seatPlace}</strong>
+              <span>{blanketSeat ? seatPlace : pavilionTitle}{!pavilion.seated && pavilionEnabled && pavilion.available && !pavilionPhase &&
                 ` · ${Math.max(0, pavilion.capacity - pavilion.occupied)}석 남음`}</span>
             </span> : <>
               <span className={styles.contextCopy}><strong>{pavilionTitle}</strong></span>
@@ -1956,7 +2038,7 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
       )}
       {!fireworksFree && !androidApp && <FireworkTicketSheet portal open={ticketSheetOpen} loginNext={mapId} onClose={() => setTicketSheetOpen(false)}
         onTickets={(next) => setFireworkTickets(next)} />}
-      {photo && <PhotoPreview key={photo.url} photo={photo} onClose={closePhoto} mapId={mapId} ticket={() => ticketRef.current} />}
+      {photo && <PhotoPreview key={photo.url} photo={photo} onClose={closePhoto} mapId={mapId} placeName={inGarden ? "별빛 정원" : map.name} ticket={() => ticketRef.current} />}
       {orb.found && <OrbFound found={orb.found} onClose={orb.dismiss} />}
       {safetyTarget && <PersonSafetySheet key={safetyTarget.pid} target={safetyTarget} onClose={() => setSafetyTarget(null)} onBlocked={hideBlockedPerson} />}
       <UyuniBookReader open={bookOpen && bunker.inside} onClose={() => setBookOpen(false)} />
@@ -1965,5 +2047,6 @@ export default function BeachScene({ communityId, mapId = "beach" }: { community
         <BambooBulletin key={ticketRef.current} ticket={ticketRef.current} initialName={meRef.current?.nick}
           open={guestbookOpen} onEntries={displayNotes} onClose={() => setGuestbookOpen(false)} />}
     </div>
+    </>
   );
 }

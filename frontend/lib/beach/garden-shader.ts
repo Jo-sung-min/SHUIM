@@ -149,12 +149,23 @@ void main() {
   float slab = smoothstep(0.35, 0.55, mask.g + (fine - 0.5) * 0.08);
   vec3 stone = mix(uStone, uStoneLight, gardenNoise(p * 4.0 + 2.0) * 0.6 + fine * 0.4);
   vec3 color = mix(grass, mix(earth, stone, slab), path);
+  // A soft frost line leaves the spring pond, its banks and paving visible.
+  float edge = length(p - vec2(0.,34.)) + (wash-.5)*5. + (coarse-.5)*1.65;
+  float snow = smoothstep(31.,41.,edge) * smoothstep(1.,4.,shore) * (1.-.79*path);
+  // Soften the square corners where the wide forecourt joins the lake trail.
+  float verge = smoothstep(1.28,3.74,abs(p.x) + (coarse-.5)*.82);
+  float forecourt = smoothstep(-12.,-9.,p.y) * (1.-smoothstep(-1.1,1.,p.y));
+  snow = max(snow,forecourt*verge*(.82+.18*wash));
+  vec3 powder = vec3(.83,.9,.98) * (.83 + .18*coarse + .13*fine + .07*grit);
+  color = mix(color, powder, snow);
   float mud = 1.0 - smoothstep(0.2, 2.2, shore);
   color = mix(color, uMud, mud * 0.8);
   color *= 1.0 - uWet * 0.22;
   vec3 normal = normalize(vNormal);
   vec3 viewDir = normalize(cameraPosition - vWorld);
   color *= gardenLight(vWorld, normal, viewDir, 0.9) * gardenGrain();
+  color += snow * powder * vec3(.085,.125,.22) * uNight;
+  color += smoothstep(.973,1.,grit) * snow * grassDetail * vec3(.28,.38,.46);
   color *= 1.0 - mask.a * mix(0.55, 0.25, uNight);
   color += uPoolColor * mask.b * uNight;
   gl_FragColor = vec4(color, 1.0);

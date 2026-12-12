@@ -89,12 +89,13 @@ export class FireworkAudio {
     this.sceneRunning = running;
     this.backgroundGain = map === "beach" ? DISTANT_SURF : map === "garden" ? 0 : 1;
     this.volumeKey = `sorow:${map}-field-volume`;
+    const coastal = map === "beach" || map === "seahideout";
     this.recording = map === "bamboo" ? new FieldRecording("/beach/fx/bamboo-field-crickets-v3.mp3")
-      : (map === "beach" || map === "seahideout") ? new FieldRecording("/beach/fx/beach-shore-waves-v1.mp3")
+      : coastal ? new FieldRecording("/beach/fx/beach-shore-waves-v1.mp3")
       : map === "garden" ? new FieldRecording("/beach/fx/garden-rain-outdoor-v1.mp3") : null;
     this.bambooDay = map === "bamboo" ? new FieldRecording("/beach/fx/bamboo-field-wind-day-v1.mp3") : null;
     this.indoorRain = map === "garden" ? new FieldRecording("/beach/fx/garden-rain-indoor-v1.mp3") : null;
-    this.crackle = map === "beach" ? new FieldRecording("/beach/fx/beach-campfire-crackle-v1.mp3") : null;
+    this.crackle = coastal ? new FieldRecording("/beach/fx/beach-campfire-crackle-v1.mp3") : null;
     this.onsenWater = map === "beach" ? new FieldRecording(ONSEN_WATER_URL, 0.62) : null;
     this.uyuniMusic = map === "uyuni" ? new FieldRecording("/beach/fx/uyuni-calm-night-v1.mp3", 1) : null;
     try {
@@ -192,15 +193,22 @@ export class FireworkAudio {
     this.bambooDayGain = day;
   }
 
-  /** The beach tide line is near z=-1. The fire and listener use the same XZ world coordinates. */
-  updateHideoutSurf(x: number, dt: number) {
-    const outside = Math.max(0, Math.min(1, (x - 4) / 6));
-    const target = .23 + .65 * outside;
-    if (Math.abs(target - this.backgroundGain) < .001) return;
-    this.backgroundGain += (target - this.backgroundGain) * Math.min(1, 3 * dt);
-    this.recording?.setVolume(this.backgroundGain * this.volume / DEFAULT_FIELD_VOLUME);
+  /** The cliff muffles the surf. Only within two metres of the hearth does its crackle rise above the waves. */
+  updateHideoutSound(person: { x: number; z: number }, fire: { x: number; z: number }, dt: number) {
+    if (!this.crackle || !this.recording || this.disposed || !Number.isFinite(dt) || dt <= 0 || !Number.isFinite(person.x)) return;
+    const blend = Math.min(1, 3 * dt);
+    const outside = Math.max(0, Math.min(1, (person.x - 4) / 6));
+    const wave = approachLevel(this.backgroundGain, .23 + .65 * outside, blend);
+    if (wave !== this.backgroundGain) {
+      this.backgroundGain = wave;
+      this.recording.setVolume(wave * this.volume / DEFAULT_FIELD_VOLUME);
+    }
+    const distance = Math.hypot(person.x - fire.x, person.z - fire.z);
+    const t = Number.isFinite(distance) ? Math.max(0, 1 - distance / 5) : 0;
+    this.updateCrackle(.35 * t * t * (3 - 2 * t), blend);
   }
 
+  /** The beach tide line is near z=-1. The fire and listener use the same XZ world coordinates. */
   updateBeachSound(person: { x: number; z: number }, fire: { x: number; z: number }, logs: number, dt: number) {
     if (!this.crackle || !this.recording || this.disposed || !Number.isFinite(dt) || !Number.isFinite(person.z)) return;
     const scale = this.volume / DEFAULT_FIELD_VOLUME;
@@ -227,8 +235,16 @@ export class FireworkAudio {
     const t = Number.isFinite(distance) ? Math.max(0, Math.min(1, (8 - distance) / 6)) : 0;
     const target = burning ? t * t * (3 - 2 * t) * (.62 + .38 * Math.min(1, (logs - 1) / 5)) : 0;
     // Distance fades naturally. An empty hearth stops immediately, including a still-loading stream.
-    const level = burning ? approachLevel(this.fireGain, target, blend) : 0;
-    if (level !== this.fireGain) { this.fireGain = level; this.crackle.setVolume(level * scale); }
+    this.updateCrackle(target, burning ? blend : 1);
+  }
+
+  private updateCrackle(target: number, blend: number) {
+    if (!this.crackle) return;
+    const level = approachLevel(this.fireGain, target, blend);
+    if (level !== this.fireGain) {
+      this.fireGain = level;
+      this.crackle.setVolume(level * this.volume / DEFAULT_FIELD_VOLUME);
+    }
     const inRange = target >= .025 || (this.fireInRange && level > .004);
     if (this.fireInRange === inRange) return;
     this.fireInRange = inRange;

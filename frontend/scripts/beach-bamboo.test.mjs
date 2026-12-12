@@ -203,7 +203,7 @@ test("the loop is a long climb that starts at the shared arrival point and stays
   assert.deepEqual([trail.BAMBOO_BOUNDS.minX, trail.BAMBOO_BOUNDS.maxX, trail.BAMBOO_BOUNDS.minZ, trail.BAMBOO_BOUNDS.maxZ], [-55, 44, -4, 115]);
   assert.ok(trail.onTrail(0, 3), "the server's arrival point is on the entrance stem");
   assert.ok(trail.onTrail(0.8, 3.4) && trail.onTrail(-1.2, 3.2));
-  assert.deepEqual([...trail.TRAIL_POLYLINES].filter(line => !line.id.startsWith("secret-")).map(line => line.id), ["loop", "entrance", "spur-step", "spur-wind", "spur-pine", "spur-moon", "spur-summit"]);
+  assert.deepEqual([...trail.TRAIL_POLYLINES].filter(line => !line.id.startsWith("secret-")).map(line => line.id), ["loop", "entrance", "spur-step", "spur-wind", "spur-pine", "spur-moon", "spur-summit", "starlight"]);
 });
 
 test("the mountain rises from a flat trailhead to a flat summit, with the path terraced across the slope", () => {

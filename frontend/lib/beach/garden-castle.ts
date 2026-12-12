@@ -164,10 +164,20 @@ export function buildGardenCastle(parent: THREE.Object3D, textures: { stone: THR
   }
   for (const geometry of source) geometry.dispose();
   let disposed = false;
-  return { root, dispose() {
-    if (disposed) return; disposed = true;
-    root.removeFromParent(); root.clear();
-    for (const geometry of owned) geometry.dispose();
-    for (const material of buckets.keys()) material.dispose();
-  } };
+  limestone.emissiveMap = textures.stone;
+  slate.emissiveMap = textures.slate;
+  return {
+    root,
+    setNight(amount: number) {
+      limestone.emissive.setHex(0xf6c487).multiplyScalar(.23 * amount);
+      slate.emissive.setHex(0x748cb4).multiplyScalar(.24 * amount);
+      lead.emissive.setHex(0x62564e).multiplyScalar(.19 * amount);
+    },
+    dispose() {
+      if (disposed) return; disposed = true;
+      root.removeFromParent(); root.clear();
+      for (const geometry of owned) geometry.dispose();
+      for (const material of buckets.keys()) material.dispose();
+    },
+  };
 }

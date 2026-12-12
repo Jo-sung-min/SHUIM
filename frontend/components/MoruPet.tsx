@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Sheet, SheetBackContext } from "./ui";
 import type { MoruMood } from "./MoruSprite";
@@ -11,6 +12,9 @@ import MoruHomeScene, { HOME_NAMES } from "./MoruHomeScene";
 import type { Sky } from "./MoruScene";
 import { DECOR_MAX, DecorBox, DecorLayer, FURNITURE, firstSpot, placedOf, type Placed } from "./MoruDecor";
 import MoruMindSheet from "./MoruMindSheet";
+import { HIDEAWAYS, RefugeSheet, type RefugeTab } from "./MoruRefuge";
+import MoruEncounter from "./MoruEncounter";
+import { finishGuestStory, guestStoryPage, requestStoryHandoff, saveGuestStoryPage, type StoryPage } from "@/lib/moru-encounter";
 import { IconBook, IconBubble, IconMoon, IconSmile, IconSun } from "./Icons";
 import MoruWeatherBook, { weatherName } from "./MoruWeatherBook";
 import MoruMoodSheet, { MoodFace } from "./MoruMoodSheet";
@@ -25,8 +29,8 @@ import MoruOuting from "./MoruOuting";
 import { LEAVE_LINE, ROOM_PLACES, roomPlace, type RoomPlace } from "@/lib/outing-room";
 import { fetchMe } from "@/lib/auth";
 import { haptic } from "@/lib/haptics";
-import { useBackLayer } from "@/lib/use-back-layer";
-import { PetError, petRequest, type PetView } from "@/lib/pet";
+import { keepBackEntryForNavigation, useBackLayer } from "@/lib/use-back-layer";
+import { PetError, petRequest, type EncounterStage, type PetView } from "@/lib/pet";
 import {
   DAILY_FOOD_MAX, DECOR_LINES, DUST_LINES, GLOW_LINE, HUG_MS, HUNGRY_LINE, IDLE_LINE, LIGHTS_OFF_LINE, LIGHTS_ON_LINE, MEAL_LINES, MOVE_SLOP, NAP_WAKE_LINES, PEEK_LINE, PHASE_GREETING,
   RESTED_GREETING, RESULT_LINE, SLEEP_TALK, SNACK_LINES, SPROUT_LINES, STARTLE_LINE, STARTLE_MS, TALK_TOPICS, talkReplies, bathLines, hugLines, tickleLines,
@@ -67,6 +71,11 @@ export default function MoruPet(props: Props) {
 }
 
 function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null, onCompanion, onRecordsChange, journal = null, today: recordDay, onBreathe }: Props) {
+  const router = useRouter();
+  const [guestPage, setGuestPage] = useState<StoryPage>("window");
+  const [replayPage, setReplayPage] = useState<StoryPage | null>(null);
+  const [storyOpen, setStoryOpen] = useState(false);
+  const storyDialog = useRef<HTMLDialogElement>(null);
   const [pet, setPet] = useState<PetView | null>(() => (userId ? lastPet.get(userId) ?? null : null));
   const [loading, setLoading] = useState(() => Boolean(userId) && !lastPet.has(userId as string));
   useEffect(() => { if (userId && pet) lastPet.set(userId, pet); }, [userId, pet]);
@@ -78,7 +87,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
   const [catMotion, setCatMotion] = useState<KkomiMotion>();
   const [reactionSerial, setReactionSerial] = useState(0);
   const [talkFeel, setTalkFeel] = useState<string | null>(null); // 말 걸기에서 고른 기분: 감정마다 얼굴이 있는 친구(모링)가 그 얼굴로 답한다
-  const [sheet, setSheet] = useState<"mind" | "guide" | "homes" | "companions" | "book" | "decor" | "mood" | "keep" | null>(null);
+  const [sheet, setSheet] = useState<"mind" | "guide" | "homes" | "companions" | "book" | "decor" | "mood" | "keep" | RefugeTab | null>(null);
   // 방 안의 작은 사건 (docs/MORU_HAPPENINGS.md): 화분·주운 것들은 이 기기에 남고, 날아드는 것·물음은 그때그때 뜬다
   const [happen, setHappen] = useState<Happenings | null>(null);
   const happenRef = useRef<Happenings | null>(null);
@@ -128,6 +137,19 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
   const reactionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const greeted = useRef(false);
   const canUse = Boolean(userId && !needsLogin);
+  useEffect(() => { if (!canUse) setGuestPage(guestStoryPage()); }, [canUse]);
+  const story = replayPage ?? (canUse ? pet?.encounterStage ?? "complete" : guestPage);
+  const storyPlaying = story !== "complete" && (storyOpen || replayPage !== null);
+  const inRoom = canUse && pet !== null && story === "complete";
+  useEffect(() => {
+    const dialog = storyDialog.current;
+    if (!storyPlaying || !dialog) return;
+    dialog.showModal();
+    dialog.querySelector<HTMLButtonElement>("[data-novel-action]")?.focus({ preventScroll: true });
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { dialog.close(); document.body.style.overflow = previous; };
+  }, [storyPlaying]);
   // ---------- 마음 닮기 (docs/MORU_MOOD_SYNC.md): 오늘의 기분은 내 기록을 닮는다. 저장하지 않고 기록에서 그때그때 계산한다 ----------
   const [moodOn, setMoodOn] = useState<boolean>(() => loadMoodSync() !== false);
   const dayKey = recordDay || ""; // 기록이 쓰는 날짜 키 (기기의 날짜). 아래의 today 는 모루의 한국 날짜다
@@ -165,9 +187,11 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
     if (!userId || lock.current) return null;
     lock.current = true;
     try {
-      const data = await petRequest();
-      if (!alive.current || sessionUserId() !== userId) return null;
+      const isCurrent = () => alive.current && sessionUserId() === userId;
+      const data = await finishGuestStory(await petRequest(), userId, isCurrent);
+      if (!isCurrent()) return null;
       setPet(data); setError(""); setNeedsLogin(false);
+      if (data.encounterStage && data.encounterStage !== "complete") return data;
       const meal = takeNewMeal(data.date, data.meals);
       // 처음 본 순간의 한마디: 방금 먹은 끼니 > 그 시간대의 인사(자는 중이면 없음) > 배고픔
       const now = currentHour(), phaseNow = dayPhase(now);
@@ -202,7 +226,16 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
       setPet(data);
       return data;
     } catch (e) {
-      if (alive.current) { setError(e instanceof Error ? e.message : "저장하지 못했어요. 다시 시도해 주세요."); if (e instanceof PetError && e.status === 401) setNeedsLogin(true); }
+      if (alive.current && sessionUserId() === userId) {
+        if (e instanceof PetError && e.status === 409) {
+          try {
+            const latest = await petRequest();
+            if (alive.current && sessionUserId() === userId) setPet(latest);
+          } catch { /* 원래 저장 오류를 표시한다. */ }
+        }
+        setError(e instanceof Error ? e.message : "저장하지 못했어요. 다시 시도해 주세요.");
+        if (e instanceof PetError && e.status === 401) setNeedsLogin(true);
+      }
       return null;
     } finally { lock.current = false; if (alive.current) setBusy(false); }
   };
@@ -282,7 +315,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
   const lastRewarded = useRef<boolean | null>(null);
   const lastFresh = useRef("");
   useEffect(() => {
-    if (!pet) return;
+    if (!pet || !inRoom) return;
     const rewarded = Boolean(pet.tasksRewarded);
     if (lastRewarded.current === false && rewarded) setCelebration({ id: Date.now(), food: 0, level: null, text: "오늘의 돌봄 다 했어요 +10 P" });
     lastRewarded.current = rewarded;
@@ -293,7 +326,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
       const shown = fresh.find((id) => !id.includes("-")) ?? fresh[0]; // 드문 하늘을 먼저
       setCelebration({ id: Date.now(), food: 0, level: null, text: `날씨 도감 · ${weatherName(shown)} +${fresh.length * 5} P` });
     }
-  }, [pet]);
+  }, [pet, inRoom]);
   const restMood: MoruMood = asleep || napping || (appearance !== "kkomi" && pet?.food === 0) ? "sleep" : "idle";
   useEffect(() => {
     const tick = () => { if (!document.hidden) setHour(currentHour()); };
@@ -304,7 +337,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
   useEffect(() => { if (phase !== "nap") setNapWoken(false); }, [phase]);
 
   // ---------- 조용한 방의 혼잣말: 깨어 있고 아무 일도 없을 때 가끔 한 줄 ----------
-  const quiet = Boolean(pet) && !asleep && !napping && mood === "idle" && !thinking && !sheet && !talking && touch === null && !ask && !outing;
+  const quiet = inRoom && !asleep && !napping && mood === "idle" && !thinking && !sheet && !talking && touch === null && !ask && !outing;
   const level = pet?.level ?? 1;
   const energy = pet?.energy ?? 4;
   useEffect(() => {
@@ -465,7 +498,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
   }, [today]);
   const awake = !asleep && !napping;
   /** 방이 그대로 보이는 때: 시트·판·꾸미기·기다리는 말이 없다 */
-  const still = Boolean(pet) && Boolean(happen) && !thinking && sheet === null && panel === null && !decorating && !outing;
+  const still = inRoom && Boolean(happen) && !thinking && sheet === null && panel === null && !decorating && !outing;
   const banner = (text: string) => setCelebration({ id: Date.now(), food: 0, level: null, text });
   // 날아드는 것: 방이 그대로 보일 때 가끔 하나. 오늘 다섯 개를 잡았으면 더 오지 않는다
   const driftsLeft = happen ? canDrift(happen) : false;
@@ -613,7 +646,8 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
   const goOut = (place: RoomPlace) => { haptic(10); setPanel(null); setError(""); setDrift(null); setAsk(null); setMurmur(null); setOuting(place); };
   /** 집으로: 방으로 돌아와 한마디 */
   const comeHome = () => { haptic(8); setOuting(null); setOutDays(null); setError(""); if (!asleep && !napping) react("pet", LEAVE_LINE); };
-  useBackLayer(sheet !== null || panel !== null || decorating || outing !== null || full, () => {
+  const closeStory = () => { setStoryOpen(false); setReplayPage(null); };
+  useBackLayer(sheet !== null || panel !== null || storyPlaying || decorating || outing !== null || full, () => {
     if (sheet !== null) {
       if (busy) return true;
       if (sheet === "mind" && closeMindRef.current) closeMindRef.current();
@@ -621,6 +655,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
       return panel !== null || decorating || outing !== null || full;
     }
     if (panel !== null) { setPanel(null); return decorating || outing !== null || full; }
+    if (storyPlaying) { if (busy) return true; closeStory(); return false; }
     if (decorating) { setDecorating(false); setDecorPick(null); return full; }
     if (outing !== null) { comeHome(); return full; }
     setFull(false);
@@ -639,7 +674,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
   /** 꾸미기 저장: 앞선 저장이 끝나기를 잠깐 기다렸다가 보낸다 (끌어 놓기를 빨리 이어 해도 마지막 자리가 남게) */
   const saveDecor = async (body: { item: string; x?: number; y?: number; remove?: boolean }) => {
     for (let i = 0; i < 30 && lock.current; i++) await new Promise((r) => setTimeout(r, 100));
-    return mutate("/decor", body);
+    return mutate("/decor", { ...body, homeId: pet?.homeId });
   };
   /** 끌어 놓은 곳을 저장한다. 실패하면 원래 자리로 돌아가고 방에 이유가 뜬다 */
   const dropDecor = async (item: string, x: number, y: number) => {
@@ -672,22 +707,91 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
   };
   const stopDecorating = () => { haptic(8); setDecorating(false); setDecorPick(null); };
   const speech = thinking ? thinking[thinkIndex % thinking.length] : mood !== "idle" ? message : murmur;
+  const built = canUse && HIDEAWAYS.some(h => ownedHomes.includes(h.id));
+  const menuButton = <button type="button" className={styles.hudIcon} aria-label="메뉴" aria-haspopup="menu" aria-expanded={panel === "menu"} aria-controls={menuId} onClick={() => togglePanel("menu")}><MenuIcon /></button>;
+  const refugeMenuItems = <>
+    <button type="button" role="menuitem" onClick={() => openSheet("market")}><RiceIcon /><span>상점 가기</span></button>
+    <button type="button" role="menuitem" onClick={() => openSheet("hideaway")}><HouseIcon /><span>{built ? "나의 아지트" : "아지트 만들기"}</span></button>
+  </>;
+  const refugeSheet = (sheet === "market" || sheet === "hideaway") && <RefugeSheet key={sheet} tab={sheet}
+    pet={canUse ? pet : null} busy={busy} error={error} name={petName} onClose={() => { if (!busy) setSheet(null); }}
+    onFood={async (item, eat) => {
+      const data = await mutate(eat ? "/pantry/eat" : "/pantry/buy", { item, revision: pet?.pantryRevision }, "POST");
+      if (data && eat) {
+        const food = data.menu?.find(f => f.id === item);
+        haptic(12); setOuting(null); setSheet(null); setDecorating(false);
+        react("eat", food ? `${food.name}, 나한테 주는 거야? 잘 먹을게.` : "잘 먹을게.");
+      }
+      return Boolean(data);
+    }}
+    onBuild={async home => {
+      const owned = ownedHomes.includes(home.id);
+      if (pet?.homeId !== home.id && !await mutate("/home", { homeId: home.id, cost: home.cost })) return;
+      setOuting(null); setSheet(null); setDecorPick(null); setDecorating(true);
+      react("happy", owned ? "우리만 아는 곳이야." : "여기, 우리 둘이 지내자.");
+    }}
+    onFurniture={() => { setOuting(null); setDecorating(true); openSheet("decor"); }} />;
 
-  if (!canUse) return <section className={styles.card} aria-label="모루를 만나기">
-    <div className={styles.closedRoom}>
-      <SketchFilter />
-      <Link href="/auth" className={styles.closedLink} aria-label="나를 찾아줘 — 로그인하고 모루 만나기">
-        <span className={styles.closedRain} aria-hidden="true" />
-        <span className={styles.closedWindow} aria-hidden="true"><i /><i /><b /><em>✦</em></span>
-        <span className={styles.findMe}>나를 찾아줘<span>창문을 두드려 주세요</span></span>
-      </Link>
-      <div className={styles.pad} role="group" aria-label="오늘의 마음">
-        <div className={styles.keys}>
-          <Link href="/log?view=today" className={`${styles.key} ${styles.keyMain}`} onClick={() => haptic(8)}><PenIcon /><span>마음 기록</span></Link>
-        </div>
-      </div>
+  const advanceStory = async (next: EncounterStage) => {
+    if (busy) return;
+    haptic(8);
+    if (replayPage !== null) {
+      setReplayPage(next === "complete" ? null : next);
+    } else if (canUse) {
+      const saved = await mutate("/encounter", { stage: next }, "POST");
+      if (next === "complete" && saved?.encounterStage === "complete") {
+        setStoryOpen(false);
+        greeted.current = true;
+        react("pet", "톡, 톡. 모루가 네 손바닥에 이마를 기댄다.");
+      }
+    } else if (next === "complete") {
+      requestStoryHandoff();
+      keepBackEntryForNavigation();
+      setStoryOpen(false);
+      router.push("/auth");
+    } else {
+      saveGuestStoryPage(next);
+      setGuestPage(next);
+    }
+  };
+
+  if (canUse && !pet) return <section className={styles.card} aria-label="모루의 방">
+    <div className={styles.roomLoading} role="status">{error || "방을 여는 중…"}
+      {error && <button type="button" onClick={() => void load()}>다시 열기</button>}
     </div>
   </section>;
+
+  if (story !== "complete") {
+    let menu;
+    if (!canUse) {
+      menu = <>
+        {menuButton}
+        {panel === "menu" && <>
+          <button type="button" className={styles.panelScrim} aria-label="닫기" tabIndex={-1} onClick={() => setPanel(null)} />
+          <div className={styles.menu} id={menuId} role="menu" aria-label="메뉴">
+            {refugeMenuItems}
+            <Link role="menuitem" href="/log?view=today"><PenIcon /><span>마음 기록</span></Link>
+          </div>
+        </>}
+      </>;
+    }
+    const finishLabel = replayPage ? "내 방으로 돌아가기" : !canUse ? "로그인하고 함께 살기" : undefined;
+    return <div className={styles.storyEntry}>
+      <div className={styles.encounterRoom}><SketchFilter />
+        <MoruEncounter stage={story} playing={false} busy={busy} error="" onOpen={() => setStoryOpen(true)}
+          onAdvance={advanceStory} menu={menu} />
+      </div>
+      {storyPlaying && <dialog ref={storyDialog} className={styles.storyDialog} aria-label="모루와의 첫 만남"
+        onCancel={e => { e.preventDefault(); if (!busy) closeStory(); }}>
+        <MoruEncounter stage={story} playing busy={busy} error={canUse ? error : ""} onAdvance={advanceStory}
+          reader={replayPage ? undefined : canUse ? `user.${userId}` : "guest"} finishLabel={finishLabel}
+          menu={<button type="button" className={styles.replayClose} disabled={busy} onClick={closeStory}>
+            {replayPage ? "다시 보기 닫기" : "잠시 나가기"}
+          </button>} />
+      </dialog>}
+      {refugeSheet}
+    </div>;
+  }
   // 모루의 방 한 장 = 게임 화면: 위에는 상태 HUD, 가운데는 모루, 아래에는 조작 패드. 버튼이 모두 이 안에 있다
   // 방 안 시트는 위의 useBackLayer 하나가 순서대로 닫는다 (시트가 따로 닫히지 않게)
   return <SheetBackContext value={false}><section className={styles.card} aria-label="나의 소로우 모루 키우기" data-full={full ? "" : undefined}>
@@ -747,7 +851,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
         </div>
         <span className={styles.food} title="마음밥" style={waiting ? { visibility: "hidden" } : undefined}><RiceIcon /><b aria-hidden="true">{pet?.food ?? 0}</b><span className="sr-only">마음밥 {pet?.food ?? 0}개</span></span>
         {pet && <button type="button" className={styles.points} onClick={() => openSheet("homes")} aria-label={`방문포인트 ${pet.points ?? 0} 포인트, 이사하기`}>{pet.points ?? 0} P</button>}
-        <button type="button" className={styles.hudIcon} aria-label="메뉴" aria-expanded={panel === "menu"} aria-controls={menuId} onClick={() => togglePanel("menu")}><MenuIcon /></button>
+        {menuButton}
       </div>
       {ask && !thinking && !waiting && <MoruAsk ask={ask} friend={petName} full={full} onAnswer={answerAsk} />}
       {/* ☰ 메뉴: 설정과 드물게 쓰는 것들. 바깥을 누르거나 뒤로 가기로 닫힌다 */}
@@ -755,6 +859,8 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
       {panel === "menu" && <div className={styles.menu} id={menuId} role="menu" aria-label="메뉴">
         <button type="button" role="menuitem" disabled={!pet} onClick={() => { setPanel(null); openCompanions(); }}><IconSmile /><span>이름·모습</span></button>
         <button type="button" role="menuitem" disabled={!pet} onClick={() => { setPanel(null); openSheet("homes"); }}><HouseIcon /><span>공간 이사</span></button>
+        {pet?.menu && refugeMenuItems}
+        <button type="button" role="menuitem" onClick={() => { setPanel(null); setFull(false); setError(""); setReplayPage("window"); }}><IconBook /><span>첫 만남 다시 보기</span></button>
         <button type="button" role="menuitemcheckbox" aria-checked={full} onClick={() => { setPanel(null); haptic(8); setFull((v) => !v); }}><ExpandIcon shrink={full} /><span>{full ? "작게 보기" : "꽉 찬 화면"}</span></button>
         <button type="button" role="menuitemcheckbox" aria-checked={rainOn} onClick={() => { setPanel(null); toggleRain(); }}><SoundIcon on={rainOn} /><span>{rainOn ? "창밖 소리 끄기" : "창밖 소리 켜기"}</span></button>
         <button type="button" role="menuitemcheckbox" aria-checked={moodOn} onClick={() => { setPanel(null); toggleMood(); }}><MirrorIcon /><span>{moodOn ? "마음 닮기 끄기" : "마음 닮기 켜기"}</span></button>
@@ -813,6 +919,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
         </div>
       </div>}
     </div>
+    {refugeSheet}
     <DecorBox open={sheet === "decor"} pet={pet} placed={placed} busy={busy} error={error} onPick={(item, kind) => void pickDecor(item, kind)} onClose={() => { if (!busy) setSheet(null); }} />
     <MoruWeatherBook open={sheet === "book"} onClose={() => setSheet(null)} seen={pet?.weatherSeen ?? []} />
     {happen && <FoundThingsSheet open={sheet === "keep"} onClose={() => setSheet(null)} friend={petName} state={happen} today={today} who={who} onPress={pressBloom} />}
@@ -849,7 +956,7 @@ function PetRoom({ userId, thinking = null, answeredAt = null, momentCue = null,
       <div className={styles.shop}>
         <p className={styles.shopBalance}>방문포인트 <b>{pet?.points ?? 0} P</b><small>첫 방문 +10 · 마음밥 하나에 +4 (하루 +20까지)</small></p>
         {error && <p className={styles.error} role="alert">{error}</p>}
-        {pet?.homes?.map((home) => {
+        {pet?.homes?.filter(home => !HIDEAWAYS.some(h => h.id === home.id)).map((home) => {
           const owned = ownedHomes.includes(home.id);
           const current = home.id === homeId;
           const previousNeeded = home.id > 0 && !owned && !ownedHomes.includes(home.id - 1);

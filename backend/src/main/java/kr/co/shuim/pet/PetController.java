@@ -18,6 +18,9 @@ public class PetController {
     }
     private ResponseEntity<PetService.View> result(PetService.View view) { return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(view); }
     @GetMapping public ResponseEntity<PetService.View> get(HttpServletRequest req) { return result(pets.get(user(req))); }
+    @PostMapping("/encounter") public ResponseEntity<PetService.View> encounter(@RequestBody PetService.EncounterInput in, HttpServletRequest req) { return result(pets.encounter(user(req), in)); }
+    @PostMapping("/pantry/buy") public ResponseEntity<PetService.View> buyFood(@RequestBody PetService.PantryInput in, HttpServletRequest req) { return result(pets.pantry(user(req), in, true)); }
+    @PostMapping("/pantry/eat") public ResponseEntity<PetService.View> eatFood(@RequestBody PetService.PantryInput in, HttpServletRequest req) { return result(pets.pantry(user(req), in, false)); }
     @PostMapping("/feed") public ResponseEntity<PetService.View> feed(@RequestBody PetService.FeedInput in, HttpServletRequest req) { return result(pets.feed(user(req), in)); }
     @PostMapping("/snack") public ResponseEntity<PetService.View> snack(HttpServletRequest req) { return result(pets.snack(user(req))); }
     @PostMapping("/care") public ResponseEntity<PetService.View> care(@RequestBody PetService.CareInput in, HttpServletRequest req) { return result(pets.care(user(req), in)); }

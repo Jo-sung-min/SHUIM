@@ -233,7 +233,23 @@ export const GARDEN_LOOP_POINTS: readonly TrailPoint[] = LOOP.points;
 /** 남문 안마당 */
 export const GATE_YARD = { minX: -4.5, maxX: 4.5, minZ: -15, maxZ: 2 } as const;
 /** Open light-exhibition court at the former moon wall. The central aisle joins the old yard. */
-export const GARDEN_PHOTO_ZONE = { x: 0, z: -14.4, rx: 12.5, rz: 4.6 } as const;
+const courtZ = -14.4, archZ = courtZ - 1.75;
+export const GARDEN_PHOTO_ZONE = { x: LAKE.x, z: courtZ, rx: 12.5, rz: 4.6, archZ, festivalRadius: LAKE.z - archZ } as const;
+/** The SOROW arch, the themed photo platforms and their trees follow one circle. */
+export const GARDEN_PHOTO_SITES = [0, 2, 7, 10, 12, 14, 17].map(sector => {
+  const angle = sector * Math.PI / 10, radius = GARDEN_PHOTO_ZONE.festivalRadius;
+  return { angle, x: LAKE.x + Math.cos(angle) * radius, z: LAKE.z + Math.sin(angle) * radius };
+}).filter(({ x, z }) => !insideHall(x, z, 6) && (z >= LAKE.z || Math.abs(x) >= GARDEN_PHOTO_ZONE.rx) && lakeSigned(x, z) >= 5);
+
+/** Offset every other fir along the tangent so the central posing circles stay open. */
+export const GARDEN_PHOTO_FIRS = GARDEN_PHOTO_SITES.flatMap((site, index) => {
+  if (index % 2) return [];
+  const c = Math.cos(site.angle), s = Math.sin(site.angle);
+  const x = site.x + s * 3.65 - c * .12, z = site.z - c * 3.65 - s * .12;
+  if (insideHall(x, z, 6) || Math.hypot(x - LAKE.x, z - LAKE.z) >= GARDEN_WALK_RADIUS - .25) return [];
+  const size = 4.5 + index % 3 * .35;
+  return [{ kind: "grand-fir" as const, x, z, size, yaw: -Math.PI / 2 - site.angle, r: size * .2 }];
+});
 
 export function insideGardenPhotoZone(x: number, z: number): boolean {
   const p = GARDEN_PHOTO_ZONE;
@@ -512,9 +528,31 @@ export const GARDEN_WILLOWS: readonly Planting[] = (() => {
   }
   return out;
 })();
+/** Walkable foreground vignettes. Keep the centre of the south approach,
+ * the two hall doors and the photo platforms clear. Distant houses sit outside the walk radius. */
+export const GARDEN_NOEL_PROPS = [
+  // x, z, size (longest axis), yaw, collision radius
+  ...[[-6.9,-3.9,7.8,2.58,1.55],[6.8,-4.2,6.2,-2.74,1.25],[-15.6,-5.4,4.9,1.1,1],
+    [-3.24,-1.1,3.68,2.81,.77],[3.24,-1.1,3.88,-2.94,.81],
+    [16.8,-5.6,5.4,2,1.1],[-32,63,6.8,.6,1.35],[32,63,6,1.9,1.2],
+    [-44.5,46.5,5.7,1,1.1],[44.5,46.5,7.3,1.7,1.45],[-39,56,4.4,.9,.9],[39,56,4.2,.1,.86]]
+    .map(([x,z,size,yaw,r]) => ({ kind: "grand-fir" as const, x,z,size,yaw,r })),
+  ...[[-6.35,-6.92,2.55,1.85],[31.3,60.5,2.35,-1.88],[42,46.3,2.25,3.02]]
+    .map(([x,z,size,yaw]) => ({ kind: "sleigh" as const, x,z,size,yaw,r:.94 })),
+  ...[[-4.23,-7.2,1.92,3],[4.55,-5.23,1.8,-2.76],[6.35,-6.05,1.3,-2.45],
+    [29.2,62,1.87,-2.35],[41.9,43.4,2.08,2.97],[-30.3,60.9,2.2,2.8]]
+    .map(([x,z,size,yaw]) => ({ kind: "stag" as const, x,z,size,yaw,r:.34*size })),
+];
+export const HALL_FIRS = [-1, 1].flatMap(side => [0, 2].map((i) => ({
+  kind: "grand-fir" as const, x: HALL.x + side * 13.25, z: HALL.glassZ + (i ? 12.3 : 3.65),
+  y: HALL_TIERS[i].y, size: i ? 3.6 : 4.2, yaw: -side * 1.24, r: .93,
+})));
 export const GARDEN_OBSTACLES: readonly { x: number; z: number; r: number }[] = [
   ...POST_LOCAL.map(([lx, lz]) => ({ ...gardenPavilionWorld(ISLAND_PAVILION, lx, lz), r: 0.16 })),
   ...GARDEN_WILLOWS.map(tree => ({ x: tree.x, z: tree.z, r: .3 * tree.scale })),
+  ...GARDEN_NOEL_PROPS.map(({x,z,r}) => ({ x, z, r })),
+  ...GARDEN_PHOTO_FIRS,
+  ...HALL_FIRS,
 ];
 
 /** 석등 24개: 산책로 호수 쪽 1.9 m */

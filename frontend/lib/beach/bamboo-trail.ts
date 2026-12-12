@@ -225,13 +225,39 @@ function nearestOnPolyline(line: TrailPolyline, x: number, z: number): TrailHit 
 
 const LOOP: TrailPolyline = { id: "loop", points: sampleCatmullRom(TRAIL_LOOP_CONTROL, true, 8), closed: true };
 const ENTRANCE: TrailPolyline = { id: "entrance", points: TRAIL_ENTRANCE.map((p) => [...p] as TrailPoint), closed: false };
+/** The portal's local +Z points down the spur towards the visitor. */
+export const BAMBOO_STARLIGHT_PORTAL = { x: 22.4, z: 2.65, yaw: -.25, radius: 1.78, centerY: 1.9 } as const;
+const gate = BAMBOO_STARLIGHT_PORTAL, gateX = Math.sin(gate.yaw), gateZ = Math.cos(gate.yaw);
+// The round walkable end cap stops 30 cm in front of the gate. The player
+// can reach the opening but cannot walk through the posts or behind the sky.
+const gateStop = TRAIL_WALK_HALF + .30;
+export const STARLIGHT_BEND = { x: 20.7, z: 9.25 } as const;
+export const STARLIGHT_TRAIL: TrailPolyline = {
+  id: "starlight", closed: false,
+  // Start inside the narrow yard behind 첫걸음정. The existing back rail
+  // still blocks a straight walk through the pavilion from its steps.
+  points: sampleCatmullRom([[17.35, 10], [19.15, 10.55], [STARLIGHT_BEND.x, STARLIGHT_BEND.z], [21.4, 6.7],
+    [gate.x + gateX * gateStop, gate.z + gateZ * gateStop]], false, 5),
+};
+export function isBehindStarlightPavilion(x: number, z: number): boolean {
+  return x > 17.2 && z < 13;
+}
+export function isNearBambooStarlightPortal(x: number, z: number): boolean {
+  return Math.hypot(x - gate.x, z - gate.z) <= 4;
+}
+export function isAtBambooStarlightPortal(x: number, z: number): boolean {
+  const dx = x - gate.x, dz = z - gate.z;
+  const forward = dx * gateX + dz * gateZ, lateral = dx * gateZ - dz * gateX;
+  return forward >= 0 && forward <= 1.75 && Math.abs(lateral) <= 1.44;
+}
 const SPURS: TrailPolyline[] = BAMBOO_PAVILIONS.map((p) => {
   const half = pavilionHalf(p);
   const front = pavilionWorld(p, 0, pavilionStepSign(p) * (half.z + PAVILION_STEP_LENGTH + 0.9));
   const start = nearestOnPolyline(LOOP, front.x, front.z);
   return { id: `spur-${p.id}`, points: [[start.x, start.z], [front.x, front.z]], closed: false };
 });
-export const TRAIL_POLYLINES: readonly TrailPolyline[] = [LOOP, ENTRANCE, ...SPURS, ...SECRET_GARDEN_PATHS];
+const MOUNTAIN_TRAILS = [LOOP, ENTRANCE, ...SPURS, ...SECRET_GARDEN_PATHS];
+export const TRAIL_POLYLINES: readonly TrailPolyline[] = [...MOUNTAIN_TRAILS, STARLIGHT_TRAIL];
 
 export function nearestOnTrail(x: number, z: number, lines: readonly TrailPolyline[] = TRAIL_POLYLINES): TrailHit {
   let best: TrailHit | null = null;
@@ -250,6 +276,7 @@ const PLATEAUS: readonly Plateau[] = [
   { ...MEADOW, height: mountainHeight(MEADOW.x, MEADOW.z) },
   ...BAMBOO_PAVILIONS.map((p) => ({ x: p.x, z: p.z, radius: p.kind === "deck" ? 7.4 : 5.4, feather: 1.6, height: p.groundY })),
   { x: -32, z: 98, radius: 18, feather: 4, height: mountainHeight(-32, 98) },
+  { x: gate.x, z: gate.z, radius: 5.8, feather: 2, height: mountainHeight(gate.x, gate.z) },
 ];
 export const SUMMIT_HEIGHT = PLATEAUS[0].height;
 
@@ -524,15 +551,25 @@ export function bambooStalkSites(seed = 7): StalkSite[] {
   const { inner, outer } = STALK_FIELD;
   const place = (x: number, z: number) => {
     if (insideSecretGarden(x, z, 0.5)) return; // The enclosed arboretum supplies its own trees and dense perimeter.
-    if (nearestOnTrail(x, z).distance < STALK_CLEARANCE || insideYard(x, z, 1.2)) return;
+    if (nearestOnTrail(x, z, MOUNTAIN_TRAILS).distance < STALK_CLEARANCE || insideYard(x, z, 1.2)) return;
     const summit = Math.hypot(x - SUMMIT.x, z - SUMMIT.z);
     if (summit < SUMMIT.radius + 4 || Math.hypot(x - MEADOW.x, z - MEADOW.z) < MEADOW.radius + 1.5) return;
     // The whole north face below the summit stays bare so the deck looks straight out at the city.
     if (z > SUMMIT.z + 1) return;
     const u = rand();
     if (summit < SUMMIT.radius + 11 && u < 0.6) return;
-    out.push({ x, z, y: groundHeight(x, z), height: 8.5 + rand() * 4.5, radius: 0.055 + rand() * 0.045, phase: rand() * Math.PI * 2,
-      tint: rand(), leafAt: 0.74 + rand() * 0.2, lean: (u - 0.5) * 0.08 });
+    // Sample before clearing the spur so every other grove keeps its seeded layout.
+    const stalk = { x, z, y: groundHeight(x, z), height: 8.5 + rand() * 4.5, radius: 0.055 + rand() * 0.045, phase: rand() * Math.PI * 2,
+      tint: rand(), leafAt: 0.74 + rand() * 0.2, lean: (u - 0.5) * 0.08 };
+    if (x > 14 && x < gate.x + 4 && z > gate.z - 4 && z < 15) {
+      // The invitation can frame the arch from well behind the elbow on
+      // portrait screens. Keep the view open only along this hidden axis.
+      const depth = (x - gate.x) * gateX + (z - gate.z) * gateZ;
+      const side = (x - gate.x) * gateZ - (z - gate.z) * gateX;
+      if (depth > 0 && depth < 11.5 && Math.abs(side) < 2.75 - depth * .15) return;
+      if (nearestOnPolyline(STARLIGHT_TRAIL, x, z).distance < STALK_CLEARANCE || Math.hypot(x - gate.x, z - gate.z) < 3.4) return;
+    }
+    out.push(stalk);
   };
   for (let z = inner.minZ; z <= inner.maxZ; z += 1.65) for (let x = inner.minX; x <= inner.maxX; x += 1.65) {
     place(x + (rand() - 0.5) * 1.4, z + (rand() - 0.5) * 1.4);

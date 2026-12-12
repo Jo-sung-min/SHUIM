@@ -24,7 +24,8 @@ const garden = await load("../lib/beach/garden-layout.ts", trail, [
   "lakeSigned", "lakeRadiusAt", "isWater", "hallFloorHeight", "GARDEN_PAVILIONS", "GARDEN_SEATS", "gardenSeat", "claimedGardenSeat", "nearbyGardenPavilion",
   "gardenPavilionForSpot", "GARDEN_PIERS", "pierEnd", "onPier", "GARDEN_BRIDGE", "onBridge", "GARDEN_LOOP_POINTS", "GARDEN_POLYLINES",
   "onGardenGround", "resolveGardenWalk", "gardenFloorHeight", "gardenCeilingHeight", "GARDEN_WALLS", "BOAT_STOPS", "BOAT_ROUTE", "boatPoseAt",
-  "nextBoatStop", "nearestBoatStop", "gardenRainAt", "RAIN_PERIOD_MS", "GARDEN_WILLOWS", "GARDEN_LANTERNS", "lotusPads", "reedSites", "GARDEN_OBSTACLES",
+  "nextBoatStop", "nearestBoatStop", "gardenRainAt", "RAIN_PERIOD_MS", "GARDEN_WILLOWS", "GARDEN_LANTERNS", "lotusPads", "reedSites", "GARDEN_OBSTACLES", "GARDEN_NOEL_PROPS",
+  "GARDEN_PHOTO_FIRS", "HALL_FIRS",
 ]);
 const { daylightAt, gardenDaylightAt } = await load("../lib/beach/daylight.ts", {}, ["daylightAt", "gardenDaylightAt"]);
 const maps = await load("../lib/beach/maps.ts", {}, ["MAPS", "mapHref"]);
@@ -169,7 +170,7 @@ test("walking toward every shore stops safely while the original northern paths 
   }
 });
 
-test("production walking collisions keep lawn walkers outside hall walls and willow trunks while doors stay open", () => {
+test("garden walking clears hall walls, willows and photo firs while doors stay open", () => {
   const { HALL } = garden;
   for (const side of [-1, 1]) {
     let x = HALL.x + side * (HALL.halfX + 2), z = HALL.glassZ + 8;
@@ -188,9 +189,9 @@ test("production walking collisions keep lawn walkers outside hall walls and wil
       assert.ok(direction * (z - edge) <= -.5, "the window and back wall remain solid from inside");
     }
   }
-  for (const tree of garden.GARDEN_WILLOWS) {
+  for (const tree of [...garden.GARDEN_WILLOWS, ...garden.GARDEN_PHOTO_FIRS]) {
     const obstacle = garden.GARDEN_OBSTACLES.find(o => o.x === tree.x && o.z === tree.z);
-    assert.ok(obstacle?.r > .1, "each newly reachable willow has a solid trunk");
+    assert.ok(obstacle?.r > .1, "each reachable tree has a solid trunk");
     const distance = Math.hypot(tree.x - garden.LAKE.x, tree.z - garden.LAKE.z);
     const dx = (tree.x - garden.LAKE.x) / distance, dz = (tree.z - garden.LAKE.z) / distance;
     let x = tree.x + dx * 1.4, z = tree.z + dz * 1.4;
@@ -249,7 +250,14 @@ test("original thirty seats stay aligned alongside twelve new pond bench seats",
   assert.equal(garden.claimedGardenSeat({ pose: "standing", spotId: "hall-tier-2", slot: 3 }), null);
   assert.equal(garden.nearbyGardenPavilion(hall[0].x + 1, hall[0].z + 0.5)?.spotId, hall[0].spotId);
   assert.equal(garden.nearbyGardenPavilion(0, 34), null);
-  assert.equal(garden.GARDEN_OBSTACLES.length, 6 + garden.GARDEN_WILLOWS.length, "original pavilion posts and newly reachable willow trunks stay solid");
+  const outdoor = [...garden.GARDEN_NOEL_PROPS, ...garden.GARDEN_PHOTO_FIRS];
+  assert.equal(garden.GARDEN_OBSTACLES.length, 6 + garden.GARDEN_WILLOWS.length + outdoor.length + garden.HALL_FIRS.length);
+  for (const prop of outdoor) {
+    const clearance = prop.z > -3 && prop.z < 0 ? 2.4 : 3.5;
+    assert.ok(Math.abs(prop.x) - prop.r > clearance, "leave the entrance and shore approach open");
+    assert.ok(garden.lakeSigned(prop.x, prop.z) > prop.r, "keep Christmas props on land");
+    assert.ok(garden.GARDEN_OBSTACLES.some(p => p.x === prop.x && p.z === prop.z && p.r === prop.r));
+  }
 });
 
 test("the boat route stays in open water, visits all three piers and reports the next stop", () => {

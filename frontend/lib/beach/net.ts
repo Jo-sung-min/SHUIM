@@ -135,6 +135,24 @@ function matchesBaikalSeat(state: RestPresence): boolean {
     && Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) <= .02;
 }
 
+// Mirrors sea-hideout-layout.ts. Each slot has its own facing, even on the same mattress.
+type HideoutSeat = readonly [x: number, z: number, yaw: number];
+const HIDEOUT_SPOTS: Readonly<Record<string, readonly [HideoutSeat, HideoutSeat]>> = {
+  "seahideout-window-bench": [[-3.5, -.87, 0], [-1.9, -.87, 0]],
+  "seahideout-daybed": [[-5.1, 1.2, Math.atan2(-1, .18)], [-5.1, 2.6, Math.atan2(-1, .42)]],
+  "seahideout-quilt": [[-2.05, 5.03, 0], [-.48, 5.03, 0]],
+  "seahideout-hearth": [[-.22, 1.88, Math.atan2(-.98, 1.54)], [1.12, 1.92, Math.atan2(.36, 1.58)]],
+};
+function isHideoutClaim(spotId: unknown): boolean {
+  return typeof spotId === "string" && spotId.startsWith("seahideout-");
+}
+function matchesHideoutSeat({ spotId, slot, pose, x, z, yaw }: RestPresence): boolean {
+  if (!spotId || !Object.hasOwn(HIDEOUT_SPOTS, spotId) || (slot !== 0 && slot !== 1) || pose !== "sitting") return false;
+  const [sx, sz, facing] = HIDEOUT_SPOTS[spotId][slot], delta = yaw - facing;
+  return Math.abs(x - sx) <= .02 && Math.abs(z - sz) <= .02
+    && Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) <= .02;
+}
+
 export function readGardenMoment(value: unknown): GardenMoment | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const event = value as GardenMoment;
@@ -546,7 +564,7 @@ export async function enterBeach(communityId: string, character?: BeachCharacter
   }
   const lighting = readRoomLighting(response.lighting);
   if (response.selfRest != null && (!validRestPresence(response.selfRest) || (mapId !== "uyuni" && response.selfRest.bunkerId != null)
-    || (response.selfRest.pose !== "standing" && ((mapId === "cloudspa") !== isCloudSpaSpot(response.selfRest.spotId) || (mapId === "baikal") !== isBaikalSpot(response.selfRest.spotId) || (mapId === "seahideout") !== (response.selfRest.spotId === "seahideout-window-bench")))))
+    || (response.selfRest.pose !== "standing" && ((mapId === "cloudspa") !== isCloudSpaSpot(response.selfRest.spotId) || (mapId === "baikal") !== isBaikalSpot(response.selfRest.spotId) || (mapId === "seahideout") !== isHideoutClaim(response.selfRest.spotId)))))
     throw new Error("머물던 자리를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.");
   if (response.sequence !== undefined && (!Number.isSafeInteger(response.sequence) || response.sequence < 0)) throw new Error("방문 순서를 확인하지 못했어요.");
   const fireworks = readFireworksState(response);
@@ -622,7 +640,7 @@ export async function tickBeach(body: TickRequest, signal?: AbortSignal): Promis
     if (!validBunkerLayer(player.bunkerId) || ((player.bunkerId != null || player.spotId === "bunker-dawn-sofa" || player.spotId === "bunker-dusk-sofa")
       && !validRestPresence({ ...player, pose: player.pose ?? "standing", spotId: player.spotId ?? null, slot: player.slot ?? null })))
       throw new Error("함께 머무는 층을 확인하지 못했어요.");
-    if ((isCloudSpaSpot(player.spotId) || isBaikalSpot(player.spotId) || player.spotId === "seahideout-window-bench")
+    if ((isCloudSpaSpot(player.spotId) || isBaikalSpot(player.spotId) || isHideoutClaim(player.spotId))
       && !validRestPresence({ ...player, pose: player.pose ?? "standing", spotId: player.spotId ?? null, slot: player.slot ?? null }))
       throw new Error("함께 쉬는 자리를 확인하지 못했어요.");
     if (player.festival) player.festival = readFestival(player.festival);
@@ -697,11 +715,7 @@ function validRestPresence(value: unknown): value is RestPresence {
   if (state.pose === "standing") return state.spotId === null && state.slot === null;
   if (!Number.isInteger(state.slot) || state.slot! < 0) return false;
   if (isCloudSpaSpot(state.spotId)) return matchesCloudSpaSeat(state);
-  if (state.spotId === "seahideout-window-bench") {
-    const seatX = state.slot === 0 ? -3.5 : -1.9;
-    return state.pose === "sitting" && state.slot! < 2 && Math.abs(state.x - seatX) <= .02
-      && Math.abs(state.z + .87) <= .02 && Math.abs(Math.atan2(Math.sin(state.yaw), Math.cos(state.yaw))) <= .02;
-  }
+  if (isHideoutClaim(state.spotId)) return matchesHideoutSeat(state);
   if (isBaikalSpot(state.spotId)) return matchesBaikalSeat(state);
   if (state.spotId === "onsen-benches" || state.spotId === "onsen-float") {
     const sitting = state.spotId === "onsen-benches", perBath = sitting ? ONSEN_SEATS_PER_BATH : ONSEN_FLOATS_PER_BATH;
