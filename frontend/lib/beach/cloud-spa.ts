@@ -3,128 +3,115 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Daylight } from "./daylight";
 import type { PavilionSeat } from "./bamboo-trail";
 import { CLOUD_SPA_APRON, CLOUD_SPA_CHANNEL, CLOUD_SPA_CHANNELS, CLOUD_SPA_POOLS, CLOUD_SPA_RESORT, cloudSpaChannelPoint, cloudSpaFloorHeight } from "./cloud-spa-layout";
-import { buildCloudSpaGround, buildCloudSpaScenery, cloudSpaViewGap, type CloudSpaOutlinePoint } from "./cloud-spa-geometry";
+import { buildCloudSpaGround, buildCloudSpaScenery, type CloudSpaOutlinePoint } from "./cloud-spa-geometry";
 import { CLOUD_SPA_LAMP_COUNT, createCloudSpaCottonMaterial, createCloudSpaCottonUniforms } from "./cloud-spa-materials";
 import { buildCloudSpaCity } from "./cloud-spa-city";
-
-import { CLOUD_SPA_SKY_FUNCTIONS, CLOUD_SPA_SKY_UNIFORMS } from "./cloud-spa-sky";
-
-const WATER_VERT = `
-attribute vec4 aPool;
-varying vec3 vWorld;
-varying vec4 vPool;
-void main(){ vec4 world=modelMatrix*vec4(position,1.0); vWorld=world.xyz; vPool=aPool; gl_Position=projectionMatrix*viewMatrix*world; }
-`;
-const WATER_FRAG = `
-${CLOUD_SPA_SKY_UNIFORMS}
-uniform vec4 uRipples[8];
-uniform float uWaterDetail;
-varying vec3 vWorld;
-varying vec4 vPool;
-${CLOUD_SPA_SKY_FUNCTIONS}
-void main(){
-  vec2 p=vWorld.xz;
-  float a=p.x*.74+p.y*.48+uTime*.55, b=p.x*-.41+p.y*.82-uTime*.38;
-  vec2 slope=vec2(cos(a)*.025-cos(b)*.019,cos(a)*.018+cos(b)*.026);
-  float rings=0.0;
-  for(int i=0;i<8;i++){
-    float age=uTime-uRipples[i].z, dist=length(p-uRipples[i].xy), valid=step(0.0,age)*(1.0-step(4.8,age))*uRipples[i].w;
-    float crest=exp(-pow((dist-age*.95)/.24,2.0))*exp(-age*.65)*valid;
-    rings+=crest; slope+=normalize(p-uRipples[i].xy+vec2(.001))*crest*.035;
-  }
-  vec3 n=normalize(vec3(-slope.x,1.0,-slope.y)), viewDir=normalize(cameraPosition-vWorld);
-  vec3 reflected=reflect(-viewDir,n); reflected.y=max(.01,reflected.y);
-  vec3 sky=cloudSpaSky(normalize(reflected));
-  float fresnel=.12+.65*pow(1.0-max(0.0,dot(viewDir,n)),3.0);
-  float caustic=pow(max(0.0,sin(a*2.2+sin(b*1.4))*.5+.5),12.0)*.10*uWaterDetail;
-  // Travertine turquoise: deep in the middle, milky over the shallow rim where the cotton shows through.
-  float toRim=length(p-vPool.xy);
-  vec3 clearWater=mix(vec3(.07,.44,.50),vec3(.20,.64,.65),.5+.5*sin(p.x*.12+p.y*.17));
-  float shallow=smoothstep(vPool.z-6.5,vPool.z-.6,toRim);
-  clearWater=mix(clearWater,vec3(.58,.88,.88),shallow*.5);
-  vec3 color=mix(clearWater,sky,fresnel*(1.0-shallow*.35))+vec3(.18,.39,.34)*caustic+vec3(.16,.22,.23)*rings;
-  // Warm lantern ribbons are anchored to each pool rim, not to the camera or a panorama.
-  for(int i=0;i<8;i++){
-    float angle=float(i)*.785398;
-    vec3 lamp=vec3(vPool.x+sin(angle)*(vPool.z+2.0),vPool.w+.52,vPool.y+cos(angle)*(vPool.z+2.0));
-    vec3 lightDir=normalize(lamp-vWorld), halfDir=normalize(lightDir+viewDir);
-    float shimmer=pow(max(0.0,dot(n,halfDir)),110.0)/(1.0+length(lamp-vWorld)*.28);
-    color+=vec3(1.0,.61,.24)*shimmer*(.22+.78*uLantern);
-  }
-  float edge=1.0-smoothstep(vPool.z-.45,vPool.z-.11,toRim);
-  gl_FragColor=vec4(color,.8*edge);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`;
-
-const FLOW_VERT = `
-attribute vec2 aFlow;
-varying vec2 vUv;
-varying vec2 vFlow;
-varying vec3 vWorld;
-void main(){ vec4 world=modelMatrix*vec4(position,1.0); vWorld=world.xyz; vUv=uv; vFlow=aFlow; gl_Position=projectionMatrix*viewMatrix*world; }
-`;
-const FLOW_FRAG = `
-uniform float uTime;
-uniform float uLantern;
-varying vec2 vUv;
-varying vec2 vFlow;
-varying vec3 vWorld;
-float flowHash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-float flowNoise(vec2 p){
-  vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-  return mix(mix(flowHash(i),flowHash(i+vec2(1.0,0.0)),f.x),mix(flowHash(i+vec2(0.0,1.0)),flowHash(i+vec2(1.0,1.0)),f.x),f.y);
-}
-void main(){
-  float fall=step(.5,vFlow.x);
-  // Sheets slide along each tread; the little falls at every riser run faster and whiten into foam.
-  float speed=mix(.9,2.6,fall);
-  float streak=flowNoise(vec2(vUv.x*7.0+vFlow.y*13.0,vUv.y*2.5-uTime*speed+vFlow.y*7.0));
-  float streak2=flowNoise(vec2(vUv.x*13.0-vFlow.y*5.0,vUv.y*5.0-uTime*speed*1.4));
-  float foam=smoothstep(.45,.85,streak*.6+streak2*.4);
-  vec3 water=vec3(.46,.82,.84), white=vec3(.88,.97,.98);
-  vec3 color=mix(water,white,foam*(.5+.5*fall));
-  color+=vec3(.5,.33,.14)*uLantern*foam*.25;
-  float side=smoothstep(0.0,.08,vUv.x)*smoothstep(0.0,.08,1.0-vUv.x);
-  float alpha=(mix(.42,.62,fall)+foam*.3)*side;
-  gl_FragColor=vec4(color,alpha);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`;
+import { WATER_VERT, WATER_FRAG, FLOW_VERT, FLOW_FRAG } from "./cloud-spa-water";
+import { createCloudSpaDecor } from "./cloud-spa-decor";
 
 const CLOUD_VERT = `
 attribute vec4 aCloud;
 attribute vec4 aForm;
 uniform float uTime;
 uniform vec2 uWalker;
+uniform float uLantern;
 varying vec2 vUv;
 varying float vAlpha;
 varying float vKind;
 varying float vDistance;
+varying float vPhase;
 void main(){
   vec3 centre=aCloud.xyz;
   float steam=step(.5,aForm.w)*(1.0-step(1.5,aForm.w));
   float bank=1.0-step(.5,aForm.w);
-  float cycle=fract(uTime*.035+aCloud.x*.017+aCloud.z*.013);
-  centre.y+=steam*cycle*1.8;
-  centre.x+=sin(uTime*.035+aCloud.z)*.18;
+  float lamp=step(1.5,aForm.w)*(1.0-step(2.5,aForm.w));
+  float mote=step(4.5,aForm.w);
+  float phase=aCloud.x*.73+aCloud.z*1.37;
+  float cycle=fract(uTime*(.055+.012*sin(phase))+phase);
+  centre.y+=mote*cycle*3.28;
+  centre.x+=(1.0-lamp-steam)*sin(uTime*.10+phase)*.48 + mote*(cycle-.5)*1.6;
+  centre.z+=mote*sin(phase+cycle*3.14)*.52;
+  float size=aCloud.w;
+  float distanceToEye=length(cameraPosition-centre);
+  size+=mote*distanceToEye*.011;
   vec3 right=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]);
   vec3 up=vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]);
-  vec3 world=centre+right*position.x*aCloud.w*aForm.x+up*position.y*aCloud.w*aForm.y;
-  vUv=uv; vKind=aForm.w; vDistance=length(cameraPosition-centre);
+  vUv=uv; vKind=aForm.w; vDistance=distanceToEye; vPhase=phase+uTime*.51;
   // Banks near the walker thin away so the valley below stays visible from every pool edge.
   float away=mix(1.0,smoothstep(9.0,24.0,length(centre.xz-uWalker)),bank);
-  vAlpha=aForm.z*away*mix(1.0,smoothstep(0.0,.15,cycle)*(1.0-smoothstep(.75,1.0,cycle)),steam);
+  vAlpha=aForm.z*away*mix(1.0,smoothstep(0.0,.18,cycle)*(1.0-smoothstep(.54,1.0,cycle)),mote);
+  vAlpha*=mix(1.0,uLantern, lamp+mote);
+  vAlpha*=1.0-mote*smoothstep(30.0,58.0,distanceToEye);
+  if(steam>.5){
+    vAlpha*=smoothstep(3.2,8.0,distanceToEye)*(1.0-smoothstep(42.0,65.0,distanceToEye));
+    // Avoid shading a screen-sized transparent quad when walking through a vent.
+    if(vAlpha<.003){ gl_Position=vec4(2.0,2.0,2.0,1.0); return; }
+    // Anchor the foot to the water, even when looking down into the spring.
+    // Only the upper part sways. Each vent has its own rhythm.
+    float breath=sin(phase+uTime*.86);
+    up=vec3(0.0,1.0,0.0);
+    centre.y+=.5*size*aForm.y;
+    centre.xz+=uv.y*size*vec2(.13+.085*breath,.07*cos(phase+uTime*.71));
+    vPhase=phase-uTime*(1.58+.32*sin(phase));
+    vAlpha*=.83+.17*breath;
+  }
+  vec3 world=centre+right*position.x*size*aForm.x+up*position.y*size*aForm.y;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.0);
 }`;
 const CLOUD_FRAG = `
 uniform sampler2D uCloud;
 uniform vec3 uCloudTint;
+uniform float uTime;
 varying vec2 vUv;
 varying float vAlpha;
 varying float vKind;
 varying float vDistance;
+varying float vPhase;
 void main(){
+  if((vKind>1.5 && vKind<2.5) || vKind>4.5){
+    vec2 p=(vUv-.5)*2.0;
+    float r2=dot(p,p);
+    float glow=exp(-4.5*r2)*.40+exp(-20.0*r2)*.6;
+    vec3 gold=vec3(1.0,.71,.31);
+    if(vKind>4.5){
+      float pulse=.5+.5*sin(vPhase*2.25);
+      glow=(1.32*exp(-21.0*r2)+.25*exp(-4.0*r2))*(.55+.45*pulse);
+      gold=mix(vec3(.53,.87,1.0),vec3(1.0,.72,.28),step(.0,sin(vPhase*.14)));
+    }
+    float alpha=vAlpha*glow*smoothstep(.65,3.0,vDistance);
+    if(alpha<.003) discard;
+    gl_FragColor=vec4(gold,alpha);
+    #include <colorspace_fragment>
+    return;
+  }
+  if(vKind>.5 && vKind<1.5){
+    // Two curling strands broaden as they rise. Advect the texture and
+    // density up the strands so successive billows leave the same source.
+    float h=vUv.y, x=vUv.x-.5;
+    float wave=h*(9.5+1.1*sin(vPhase*.41))+vPhase;
+    float bend=sin(wave)*(.032+.09*h)+.038*sin(wave*1.74+uTime*.46);
+    float width=.10+.22*h;
+    vec2 q=vec2(x-bend,x+.11+bend*.65)/width;
+    vec2 strands=exp(-q*q*vec2(1.65,3.4));
+    float billow=.67+.33*sin(wave*1.38+3.8*x+uTime*.49);
+    vec2 flow=vec2(.5+.72*(x-bend),.5+.21*sin(5.0*h+vPhase*.68+x*3.0));
+    float grain=texture2D(uCloud,flow).g;
+    float density=strands.x*billow+strands.y*(.75-.52*billow);
+    density+=.23*exp(-17.0*x*x-25.0*h*h);
+    density*=smoothstep(0.0,.095,h)*(1.0-smoothstep(.28,1.0,h));
+    density*=1.0-smoothstep(.31,.5,abs(x));
+    // Against a daylight cloud bank, the shaded fold next to the sunlit
+    // curl gives the vapour depth even when both are nearly white.
+    float day=smoothstep(.64,.98,uCloudTint.r);
+    float fold=smoothstep(-.5,.65,q.x+.54*sin(wave+1.8)+grain-.48);
+    vec3 noon=mix(vec3(.37,.32,.31),vec3(3.1,2.8,2.35),fold);
+    float alpha=min(.86,vAlpha*density*(.34+.86*grain)*(1.+.30*day));
+    if(alpha<.004) discard;
+    gl_FragColor=vec4(mix(vec3(1.62,1.43,1.18),noon,day),alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
   vec4 photo=texture2D(uCloud,vUv);
   float margin=smoothstep(0.0,.035,vUv.x)*smoothstep(0.0,.035,vUv.y)*smoothstep(0.0,.035,1.0-vUv.x)*smoothstep(0.0,.035,1.0-vUv.y);
   float nearFade=smoothstep(2.2,7.0,vDistance);
@@ -137,7 +124,7 @@ void main(){
 }`;
 
 export interface CloudSpaWalker { x: number; z: number; moving?: boolean }
-export type CloudSpaTextures = { cloud: THREE.Texture; city: THREE.Texture; cityTiles?: readonly THREE.Texture[]; wood: THREE.Texture; cotton: THREE.Texture; surface: THREE.Texture };
+export type CloudSpaTextures = { cloud: THREE.Texture; city: THREE.Texture; wood: THREE.Texture; cotton: THREE.Texture; surface: THREE.Texture; mural: THREE.Texture };
 
 /** Resample the island outline at a roughly even arc spacing, with the direction pointing off the cloud. */
 function outlineStations(outline: readonly CloudSpaOutlinePoint[], spacing: number) {
@@ -162,17 +149,20 @@ function outlineStations(outline: readonly CloudSpaOutlinePoint[], spacing: numb
 /** Five travertine terraces of cotton cloud, joined by walkable rills, beneath one luminous storm-cloud resort above the real city. */
 export class CloudSpaWorld {
   readonly root = new THREE.Group();
+  readonly ready: Promise<void>;
   readonly city: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   readonly water: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly geometries = new Set<THREE.BufferGeometry>();
   private readonly materials = new Set<THREE.Material>();
   private readonly scenery: ReturnType<typeof buildCloudSpaScenery>;
+  private readonly decor: ReturnType<typeof createCloudSpaDecor>;
   private readonly cityValley: ReturnType<typeof buildCloudSpaCity>;
   private readonly clouds: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private readonly cotton = createCloudSpaCottonUniforms();
   private readonly hemi = new THREE.HemisphereLight(0xbcd1f0, 0x6b7a9b, 1.1);
   private readonly moon = new THREE.DirectionalLight(0xc9dcff, .8);
   private readonly lights: THREE.PointLight[] = [];
+  private firelight?: THREE.PointLight;
   private readonly time = { value: 0 };
   private readonly lanternAmount = { value: 1 };
   private readonly walker = { value: new THREE.Vector2(0, 91) };
@@ -203,12 +193,15 @@ export class CloudSpaWorld {
       geometry.setAttribute("aPool", new THREE.BufferAttribute(values, 4)); return geometry;
     });
     const waterGeometry = mergeGeometries(poolPieces, false)!; poolPieces.forEach(piece => piece.dispose());
-    const waterMaterial = new THREE.ShaderMaterial({ uniforms: { ...skyUniforms, uTime: this.time, uRipples: { value: this.ripples }, uWaterDetail: { value: mobile ? .7 : 1 } },
+    const waterMaterial = new THREE.ShaderMaterial({ uniforms: { ...skyUniforms, uTime: this.time,
+      uSpaBed: { value: textures.surface }, uSpaLamps: this.cotton.uLamps, uRipples: { value: this.ripples }, uWaterDetail: { value: mobile ? .7 : 1 } },
       vertexShader: WATER_VERT, fragmentShader: WATER_FRAG, transparent: true, depthWrite: false, fog: false });
     this.water = new THREE.Mesh(waterGeometry, waterMaterial); this.water.name = "cloud-spa-reflecting-hot-springs"; this.water.renderOrder = 3; this.root.add(this.water);
     this.geometries.add(waterGeometry); this.materials.add(waterMaterial);
     this.buildRills(skyUniforms);
-    this.cityValley = buildCloudSpaCity(this.root, textures.cityTiles?.length ? textures.cityTiles : [textures.city], mobile);
+    this.decor = createCloudSpaDecor(this.scenery);
+    this.ready = this.decor.ready;
+    this.cityValley = buildCloudSpaCity(this.root, textures.city, textures.surface);
     this.city = this.cityValley.city;
 
     const placements: number[] = [], forms: number[] = [];
@@ -221,21 +214,36 @@ export class CloudSpaWorld {
       const p = .5 + .5 * Math.sin(i * 2.39), size = 10 + p * 3.5;
       puff(station.x + station.ox * (2.4 + p), station.y - .35 - size * .95 * .5 + .6, station.z + station.oz * (2.4 + p), size, 1.55, .95, .32, 0);
     });
-    for (const pool of CLOUD_SPA_POOLS) for (let i = 0; i < 3; i++) {
-      const a = i * 2.1 + pool.x;
-      puff(pool.x + Math.sin(a) * pool.radius * .56, pool.waterY + .8, pool.z + Math.cos(a) * pool.radius * .56, 5.5, 1.8, .46, .11, 1);
-    }
-    for (let i = 0; i < 12; i++) {
-      const a = i / 12 * Math.PI * 2;
-      if (cloudSpaViewGap(a) > .2) continue;
-      // The cloud sea lies far out and low, over the distant suburbs, so every pool edge still looks down onto the city itself.
-      puff(Math.sin(a) * 380, -118 - i % 3 * 10, 42 + Math.cos(a) * 420, 90, 1.6, .85, .42, 2);
+    // Warm halos, steam and quiet flecks of light share the cloud draw.
+    for (const lamp of this.scenery.lanterns) puff(lamp.x, lamp.y, lamp.z, 5.4, 1, 1, .34, 2);
+    for (const pool of CLOUD_SPA_POOLS) {
+      const vent = (dx: number, dz: number, size: number, width: number, height: number, opacity: number) => {
+        // A neighbouring terrace or a spillway can cover part of a lower
+        // bath. Slide the vent inward until its source is under the water.
+        let inset = 1;
+        while (inset > .25 && cloudSpaFloorHeight(pool.x + dx * inset, pool.z + dz * inset) > pool.waterY - .18) inset *= .8;
+        puff(pool.x + dx * inset, pool.waterY, pool.z + dz * inset, size, width, height, opacity, 1);
+      };
+      for (let i = 0; i < (mobile ? 12 : 18); i++) {
+        const a = i * 2.399 + pool.x + .15, r = pool.radius * (.61 + .21 * Math.sin(i * 4.3));
+        const size = 4.25 + .82 * Math.cos(i * 4.09 + pool.x);
+        vent(Math.sin(a) * r, Math.cos(a) * r, size, 1.04, 1, .63);
+      }
+      // Smaller plumes curl above the near shelf, leaving the middle open.
+      for (const side of [-1, 1]) {
+        vent(side * 3.1, pool.radius - 5.3 + side, 3.25, 1.2, .87, .54);
+        vent(side * 3.7, -4.1 + side, 4.8, 1.85, .44, .39);
+      }
+      for (let i = 0; i < (mobile ? 45 : 86); i++) {
+        const a = i * 2.399 + pool.z, r = pool.radius * (.78 + .18 * Math.sin(i * 3.67));
+        puff(pool.x + Math.sin(a) * r, pool.waterY + .04, pool.z + Math.cos(a) * r, .15 + .075 * Math.cos(a), 1, 1, .97, 5);
+      }
     }
     // Small wisps hug the rim itself and never fade, so the cloud edge beside a walker stays soft without hiding the valley.
     stations.forEach((station, i) => {
       if (mobile && i % 2) return;
       const p = .5 + .5 * Math.sin(i * 3.1), size = 3.4 + p * 1.2;
-      puff(station.x + station.ox * .9, station.y - .85 - p * .3, station.z + station.oz * .9, size, 1.5, .7, .16, 4);
+      puff(station.x + station.ox * .9, station.y - .36 - p * .32, station.z + station.oz * .9, size, 1.85, .82, .34, 4);
     });
     const essentialCount = placements.length / 4;
     stations.forEach((station, i) => {
@@ -245,7 +253,7 @@ export class CloudSpaWorld {
     });
     for (const channel of CLOUD_SPA_CHANNELS) for (const side of [-1, 1]) {
       const [x, z] = cloudSpaChannelPoint(channel, channel.stepsEnd + 1, side * 2);
-      puff(x, channel.lower.waterY + .7, z, 4.5, 1.6, .5, .1, 1);
+      puff(x, channel.lower.waterY, z, 3.3, 1.38, .75, .34, 1);
     }
     for (let i = 0; i < 8; i++) puff(-20 + i * 5.7, CLOUD_SPA_RESORT.ceilingY + 5 + Math.sin(i) * 2, CLOUD_SPA_RESORT.z + 10, 10, 1.25, 1, .22, 3);
     // The storm cloud itself: a crown over the ceiling, flanks beside the walls and a bank behind, all smoke rather than solids.
@@ -262,7 +270,7 @@ export class CloudSpaWorld {
       puff(side * (19.4 + sx + 1.2), fy + 3.6 + i % 3 * 2, 89.5 + i * 3.4 + (hall.z - 101), (3.1 + p) * 2.1, .8, 1.15, .45, 3);
     }
     for (let i = 0; i < 9; i++) { if (mobile && i % 2) continue; puff(-17 + i * 4.25, fy + 5.4 + Math.sin(i) * 1.4, 117.4 + (hall.z - 101), 9.5, 1.1, 1.05, .5, 3); }
-    for (const pool of CLOUD_SPA_POOLS) for (let i = 0; i < 2; i++) puff(pool.x + (i ? -3 : 3), pool.waterY + .55, pool.z + 2, 6, 1.8, .45, .075, 1);
+    for (const pool of CLOUD_SPA_POOLS) for (let i = 0; i < 2; i++) puff(pool.x + (i ? -3 : 3), pool.waterY, pool.z + 2, 6, 1.8, .34, .19, 1);
     const cloudGeometry = new THREE.InstancedBufferGeometry();
     const quad = new THREE.PlaneGeometry(1, 1); cloudGeometry.index = quad.index!.clone();
     for (const name of ["position", "normal", "uv"]) cloudGeometry.setAttribute(name, quad.getAttribute(name).clone()); quad.dispose();
@@ -270,7 +278,7 @@ export class CloudSpaWorld {
     cloudGeometry.setAttribute("aForm", new THREE.InstancedBufferAttribute(new Float32Array(forms), 4));
     this.fullCloudCount = placements.length / 4; cloudGeometry.instanceCount = mobile ? essentialCount : this.fullCloudCount;
     cloudGeometry.userData.essentialCount = essentialCount;
-    const cloudMaterial = new THREE.ShaderMaterial({ uniforms: { uTime: this.time, uWalker: this.walker, uCloud: { value: textures.cloud }, uCloudTint: { value: new THREE.Color(.7, .79, .96) } },
+    const cloudMaterial = new THREE.ShaderMaterial({ uniforms: { uTime: this.time, uLantern: this.lanternAmount, uWalker: this.walker, uCloud: { value: textures.cloud }, uCloudTint: { value: new THREE.Color(.7, .79, .96) } },
       vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, forceSinglePass: true });
     this.clouds = new THREE.Mesh(cloudGeometry, cloudMaterial); this.clouds.name = "cloud-spa-photographic-banks-and-steam"; this.clouds.frustumCulled = false; this.clouds.renderOrder = 5; this.root.add(this.clouds);
     this.geometries.add(cloudGeometry); this.materials.add(cloudMaterial);
@@ -324,7 +332,8 @@ export class CloudSpaWorld {
     this.cotton.uLightColor.value.copy(this.moon.color).multiplyScalar(this.moon.intensity);
     this.cotton.uNight.value = night;
     (this.clouds.material.uniforms.uCloudTint.value as THREE.Color).setRGB(1, .98, .94).lerp(new THREE.Color(.57, .69, .89), night);
-    this.nightAmount = night; this.cityValley.update(this.time.value, night); this.scenery.applyNight(this.lampAmount); this.lastLightAt = -Infinity;
+    this.nightAmount = night; this.cityValley.update(this.time.value, night); this.scenery.applyNight(this.lampAmount);
+    this.decor.applyNight(night); this.lastLightAt = -Infinity;
   }
 
   update(time: number, camera: THREE.Camera, self?: CloudSpaWalker, _seat?: PavilionSeat | null) {
@@ -337,12 +346,28 @@ export class CloudSpaWorld {
     if (time - this.lastLightAt > .35) {
       this.lastLightAt = time;
       const candidates = [...this.scenery.lanterns].sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z));
-      this.lights.forEach((light, index) => { const point = candidates[index]; light.visible = Boolean(point) && (!this.low || index < 4); if (point) { light.position.copy(point); light.intensity = 7 * this.lampAmount; } });
+      // Reuse the farthest active lamp for the hearth as we approach the hall.
+      // No extra lighting pass or change in the number of lights on mobile.
+      const limit = this.low ? 4 : this.lights.length;
+      this.firelight = at.z > CLOUD_SPA_RESORT.frontZ - 9 ? this.lights[limit - 1] : undefined;
+      this.lights.forEach((light, index) => {
+        const fire = light === this.firelight;
+        const point = fire ? this.scenery.hearthLight : candidates[index];
+        light.visible = Boolean(point) && index < limit;
+        if (!light.visible) return;
+        light.position.copy(point);
+        light.color.setHex(fire ? 0xff872e : 0xffc78c);
+        light.intensity = 10 * this.lampAmount;
+      });
       const lamps = this.cotton.uLamps.value;
       for (let index = 0; index < CLOUD_SPA_LAMP_COUNT; index++) {
         const point = candidates[index];
         if (point && (!this.low || index < 4)) lamps[index].set(point.x, point.y, point.z, 1.1 * this.lampAmount); else lamps[index].set(0, -1000, 0, 0);
       }
+    }
+    if (this.firelight) {
+      const flicker = 1 + .085 * Math.sin(time * 4.8) + .062 * Math.sin(time * 8.25 + Math.sin(time * 2));
+      this.firelight.intensity = (8 + 12 * this.lampAmount) * flicker;
     }
     if (!self?.moving || !CLOUD_SPA_POOLS.some(pool => Math.hypot(self.x - pool.x, self.z - pool.z) < pool.radius - .6 && cloudSpaFloorHeight(self.x, self.z) < pool.waterY)) { this.previousStep.set(Infinity, Infinity); return; }
     if (time - this.lastStepAt > .28 && Math.hypot(self.x - this.previousStep.x, self.z - this.previousStep.y) > .48) {
@@ -361,7 +386,7 @@ export class CloudSpaWorld {
   setFireTint(_color: THREE.Color) {}
   dispose() {
     if (this.disposed) return; this.disposed = true;
-    this.scenery.dispose(); this.cityValley.dispose(); this.root.removeFromParent(); this.root.clear();
+    this.decor.dispose(); this.scenery.dispose(); this.cityValley.dispose(); this.root.removeFromParent(); this.root.clear();
     this.geometries.forEach(geometry => geometry.dispose()); this.materials.forEach(material => material.dispose());
   }
 }

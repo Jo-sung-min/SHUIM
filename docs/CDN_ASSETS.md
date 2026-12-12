@@ -94,6 +94,12 @@ CDN에서 SHA256·파일 크기·형식·CORS 검증을 끝낸 49개 이미지�
 - **모링 기본 띠 v2 4개(2026-11-13):** 평소·웃음·먹기·잠을 감정 띠와 같은 원본으로 다시 만들어 `moru/moring/moring-{idle,happy,eat,sleep}-v2.webp`(300×350, 51~58KB)로 올리고 같은 방법으로 확인했습니다. v1 은 지우지 않았습니다. 이 PC의 기본 `python`에는 `botocore`가 없어 EB CLI가 깔린 Python 3.13(`AppData\Local\Programs\Python\Python313\python.exe`)으로 실행했습니다.
 - **모링 감정 띠 v2 4개(2026-11-17):** 가벼움·행복·포근·걱정을 두 눈이 같은 높이가 되게 다시 만들어 `moru/moring/moring-{light,joy,cozy,worry}-v2.webp`(300×350, 51~57KB)로 올리고 같은 방법으로 확인했습니다. v1 은 지우지 않았습니다.
 
+## 구름미그린 온천과 라운지 (2026-12-12)
+
+새로 만든 온천 자료 13개는 S3에 보관합니다. 장면과 장소 카드에서 사용하는 WebP 4개는 `cloudspa/art/`, 가구와 조명 GLB 5개는 `cloudspa/models/`, [제작 기록](../output/imagegen/cloud-spa-assets.md)의 소품 미리보기 4개는 `cloudspa/previews/`에 있습니다. 기존에 Git으로 관리하던 구름 이미지의 경로는 유지합니다.
+
+앱에서는 `assetUrl()`로 이미지와 모델을 불러옵니다. 새 파일은 CDN으로 배포하고 크기와 SHA256을 `frontend/public-assets.manifest.json`에 기록합니다. 버전이 붙은 파일을 교체할 때는 새 버전의 경로를 사용합니다.
+
 ### 업로드 스크립트 변경
 
 - `--only <접두사>`(여러 번 사용 가능): 해당 경로만 올립니다. 예: `python scripts/sync-public-assets.py --apply --only moru/`. 로컬의 `audio/onsen-water-v1.mp3`가 함께 올라가는 일을 막습니다.

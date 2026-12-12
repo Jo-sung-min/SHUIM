@@ -5,7 +5,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { assets } from "./assets-fixture.mjs";
+import { readAssetBytes } from "./asset-bytes-fixture.mjs";
 
 async function load(file, dependencies, names) {
   const typed = await readFile(new URL(file, import.meta.url), "utf8");
@@ -23,14 +27,24 @@ const layout = await load("../lib/beach/cloud-spa-layout.ts", {}, [
 ]);
 const textiles = await load("../lib/beach/shelter-textiles.ts", {}, ["createShelterPillowGeometry"]);
 const materials = await load("../lib/beach/cloud-spa-materials.ts", {}, ["createCloudSpaCottonMaterial", "createCloudSpaCottonUniforms", "CLOUD_SPA_LAMP_COUNT"]);
-const geometry = await load("../lib/beach/cloud-spa-geometry.ts", { ...layout, ...textiles, ...materials }, ["buildCloudSpaGround", "cloudSpaViewGap", "buildCloudSpaScenery"]);
-const cityApi = await load("../lib/beach/cloud-spa-city.ts", {}, ["CLOUD_SPA_CITY", "cloudSpaCityMountainGeometry", "buildCloudSpaCity"]);
-const { CloudSpaWorld } = await load("../lib/beach/cloud-spa.ts", { ...layout, ...geometry, ...materials, ...cityApi, CLOUD_SPA_SKY_FUNCTIONS: "", CLOUD_SPA_SKY_UNIFORMS: "" }, ["CloudSpaWorld"]);
+const lounge = await load("../lib/beach/cloud-spa-lounge.ts", {}, ["buildLoungeRoof", "createLoungeHearth"]);
+const geometry = await load("../lib/beach/cloud-spa-geometry.ts", { ...layout, ...textiles, ...materials, ...lounge }, ["buildCloudSpaGround", "buildCloudSpaScenery"]);
+const cityApi = await load("../lib/beach/cloud-spa-city.ts", {}, ["CLOUD_SPA_CITY", "buildCloudSpaCity"]);
+const water = await load("../lib/beach/cloud-spa-water.ts",
+  { ...layout, ...materials, CLOUD_SPA_SKY_FUNCTIONS: "", CLOUD_SPA_SKY_UNIFORMS: "" },
+  ["WATER_VERT", "WATER_FRAG", "FLOW_VERT", "FLOW_FRAG"]);
+async function loadWorld(browser = {}) {
+  const decor = await load("../lib/beach/cloud-spa-decor.ts", { ...layout, ...assets, ...browser }, ["createCloudSpaDecor"]);
+  const { CloudSpaWorld } = await load("../lib/beach/cloud-spa.ts",
+    { ...layout, ...geometry, ...materials, ...cityApi, ...water, ...decor }, ["CloudSpaWorld"]);
+  return CloudSpaWorld;
+}
+const CloudSpaWorld = await loadWorld();
 const close = (a, b, tolerance = 1e-5) => assert.ok(Math.abs(a - b) < tolerance, `${a} ≈ ${b}`);
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const fixture = (low = false) => {
-  const scene = new THREE.Scene(), textures = { wood: new THREE.Texture(), cotton: new THREE.Texture(), cloud: new THREE.Texture(), city: new THREE.Texture(), surface: new THREE.Texture() };
-  const world = new CloudSpaWorld(scene, {}, textures, low); scene.updateMatrixWorld(true); return { scene, textures, world };
+const fixture = (low = false, World = CloudSpaWorld) => {
+  const scene = new THREE.Scene(), textures = { wood: new THREE.Texture(), cotton: new THREE.Texture(), cloud: new THREE.Texture(), city: new THREE.Texture(), surface: new THREE.Texture(), mural: new THREE.Texture() };
+  const world = new World(scene, {}, textures, low); scene.updateMatrixWorld(true); return { scene, textures, world };
 };
 const clean = f => { f.world.dispose(); Object.values(f.textures).forEach(t => t.dispose()); };
 const lowest = layout.CLOUD_SPA_POOLS.at(-1);
@@ -155,7 +169,7 @@ test("the visible cotton top, the tread slabs and the submerged tint agree with 
 
 test("five water circles use their own height while the lowest southern lip looks straight down at the city", () => {
   const f = fixture(true), water = f.world.water.geometry, positions = water.getAttribute("position"), pools = water.getAttribute("aPool");
-  assert.equal(pools.itemSize, 4); assert.equal(f.world.city.position.y, -170); assert.equal(f.world.city.material.fog, false);
+  assert.equal(pools.itemSize, 4); assert.equal(f.world.city.position.y, cityApi.CLOUD_SPA_CITY.y); assert.equal(f.world.city.material.fog, false);
   const seen = new Set();
   for (let i = 0; i < positions.count; i++) {
     const pool = layout.CLOUD_SPA_POOLS.find(p => Math.abs(p.x - pools.getX(i)) < 1e-4 && Math.abs(p.z - pools.getY(i)) < 1e-4);
@@ -188,6 +202,43 @@ test("five water circles use their own height while the lowest southern lip look
   clean(f);
 });
 
+test("all five baths retain rising steam anchored at water level on low quality", () => {
+  const f = fixture(true), batch = f.scene.getObjectByName("cloud-spa-photographic-banks-and-steam");
+  const placed = batch.geometry.getAttribute("aCloud"), form = batch.geometry.getAttribute("aForm");
+  for (const pool of layout.CLOUD_SPA_POOLS) {
+    let tall = 0, low = 0;
+    for (let i = 0; i < batch.geometry.instanceCount; i++) {
+      if (form.getW(i) !== 1 || Math.abs(placed.getY(i) - pool.waterY) > .001) continue;
+      const x = placed.getX(i), z = placed.getZ(i);
+      assert.ok(Math.hypot(x - pool.x, z - pool.z) < pool.radius && layout.cloudSpaFloorHeight(x, z) < pool.waterY);
+      if (placed.getW(i) * form.getY(i) > 3) tall++; else low++;
+    }
+    assert.ok(tall >= 10 && low >= 2, pool.id);
+  }
+  clean(f);
+});
+
+test("the hanji window and firebox face the seating area, sharing the scene clock and light budget", () => {
+  const f = fixture(true), { floorY, z } = layout.CLOUD_SPA_RESORT;
+  const hearth = f.scene.getObjectByName("cloud-spa-hearth"), moon = f.scene.getObjectByName("cloud-spa-moon-window");
+  assert.equal(moon.material.map, f.textures.mural);
+  assert.equal(hearth.material.uniforms.uTime, f.world.water.material.uniforms.uTime);
+  for (const [mesh, height] of [[moon, 6], [hearth, 1.6]]) {
+    const ray = new THREE.Raycaster(new THREE.Vector3(0, floorY + height, z + 3), new THREE.Vector3(0, 0, 1));
+    assert.ok(ray.intersectObject(mesh)[0], mesh.name);
+  }
+  const camera = new THREE.PerspectiveCamera(), lights = f.scene.getObjectsByProperty("isPointLight", true);
+  f.world.update(1, camera, { x: 0, z });
+  assert.equal(lights.filter(l => l.visible).length, 4);
+  const light = lights.find(l => l.position.x === 0 && l.position.z > z);
+  const intensity = light.intensity;
+  f.world.update(1.1, camera, { x: 0, z });
+  assert.notEqual(light.intensity, intensity);
+  f.world.update(2, camera, { x: 0, z: 66 });
+  assert.ok(lights.every(l => l.color.equals(lights[0].color)), "all lights return to the baths");
+  clean(f);
+});
+
 test("one resort has a clear indoor lounge with no storm-cloud penetration into its usable room", () => {
   const f = fixture(true), clouds = f.scene.getObjectByName("cloud-spa-photographic-banks-and-steam"), placed = clouds.geometry.getAttribute("aCloud"), form = clouds.geometry.getAttribute("aForm");
   assert.equal(f.scene.getObjectByName("cloud-spa-cotton-storm"), undefined, "the storm cloud is smoke, not solid spheres");
@@ -199,12 +250,70 @@ test("one resort has a clear indoor lounge with no storm-cloud penetration into 
     assert.ok(!(Math.abs(x) < 18.75 && z > 91.75 && z < 116.25 && y > 18.8 && y < 29.2), "dark cloud billboards centre outside the interior shell");
   }
   assert.ok(storm >= 20, `the hall wears a storm crown, flanks and a bank: ${storm}`);
-  const seats = layout.CLOUD_SPA_SEATS.filter(s => s.spotId === "cloud-lounge"), linen = f.scene.getObjectByName("cloud-spa-linen");
+  const seats = layout.CLOUD_SPA_SEATS.filter(s => s.spotId === "cloud-lounge"), linen = f.scene.getObjectByName("cloud-spa-seat-fallback");
   for (const seat of seats) {
     const hit = new THREE.Raycaster(new THREE.Vector3(seat.x, seat.avatarY + .2, seat.z), new THREE.Vector3(0, -1, 0)).intersectObject(linen)[0];
     assert.ok(hit); close(hit.point.y, seat.avatarY, .01);
   }
   clean(f);
+});
+
+test("the five packed spa models replace fallbacks, fit all lounge seats and release shared resources once", async () => {
+  const requests = [], textures = new Set();
+  let closed = 0;
+  class VerifiedLoader extends GLTFLoader {
+    constructor() {
+      super();
+      // Only stub image decoding. Meshopt, embedded buffers and material bindings use the shipped GLBs.
+      this.register(parser => ({ name: "test-images", async loadTexture(index) {
+        const image = parser.json.images[parser.json.textures[index].source];
+        const data = await parser.getDependency("bufferView", image.bufferView);
+        assert.deepEqual([...new Uint8Array(data, 0, 2)], [255, 216]);
+        const texture = new THREE.Texture({ close() { closed++; } });
+        textures.add(texture);
+        return texture;
+      } }));
+    }
+    loadAsync(url) {
+      assert.equal(this.crossOrigin, "anonymous");
+      assert.equal(this.withCredentials, false);
+      assert.equal(new URL(url).origin, "https://cdn.sorow.co.kr");
+      const request = readAssetBytes(new URL(url).pathname).then(bytes =>
+        this.parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), ""));
+      requests.push(request);
+      return request;
+    }
+  }
+  const f = fixture(true, await loadWorld({ window: {}, GLTFLoader: VerifiedLoader, MeshoptDecoder }));
+  const find = name => f.scene.getObjectByName("cloud-spa-" + name);
+  const fallbacks = ["seat", "light", "pendant"].map(kind => find(kind + "-fallback"));
+  for (const mesh of fallbacks) assert.equal(mesh.visible, true);
+  await f.world.ready;
+  assert.equal(requests.length, 5);
+  for (const asset of await Promise.all(requests)) assert.equal(asset.scene.getObjectsByProperty("isMesh", true).length, 1);
+  for (const mesh of fallbacks) assert.equal(mesh.visible, false);
+  const resources = new Set(textures);
+  for (const [name, count] of Object.entries({ "cloud-sofa": 2, "cedar-light": 16, "pine-island": 3, "tea-ritual": 2, "tassel-pendant": 5 })) {
+    const batch = find(name);
+    assert.ok(batch?.isInstancedMesh, name);
+    assert.equal(batch.count, count, name);
+    assert.ok(textures.has(batch.material.map));
+    resources.add(batch).add(batch.material).add(batch.geometry);
+  }
+  f.scene.updateMatrixWorld(true);
+  const seats = layout.CLOUD_SPA_SEATS.filter(s => s.spotId === "cloud-lounge");
+  assert.equal(seats.length, 6);
+  for (const seat of seats) {
+    const ray = new THREE.Raycaster(new THREE.Vector3(seat.x, seat.avatarY + .2, seat.z), new THREE.Vector3(0, -1, 0));
+    const hit = ray.intersectObject(find("cloud-sofa"))[0];
+    assert.ok(hit, seat.id); close(hit.point.y, seat.avatarY, .015);
+  }
+  const disposed = new Map();
+  for (const r of resources) r.addEventListener("dispose", () => disposed.set(r, (disposed.get(r) ?? 0) + 1));
+  clean(f); f.world.dispose();
+  for (const r of resources) assert.equal(disposed.get(r), 1);
+  assert.equal(closed, textures.size);
+  assert.equal(f.scene.children.length, 0);
 });
 
 test("quality changes preserve the design and disposal releases every owned resource once without touching injected images", () => {
@@ -220,6 +329,10 @@ test("quality changes preserve the design and disposal releases every owned reso
   const d = { stars: 1, lanterns: 1, sun: [0, -1, 0], moon: [-.4, .7, .3] };
   f.world.applyDaylight(d); f.world.update(1, camera, { x: 0, z: 70, moving: true });
   const floor = f.scene.getObjectByName("cloud-spa-walkable-cloud"), lamps = floor.material.uniforms.uLamps.value;
+  assert.equal(f.world.water.material.uniforms.uSpaBed.value, f.textures.surface);
+  assert.equal(f.world.water.material.uniforms.uSpaLamps.value, lamps);
+  assert.equal(f.world.city.material.uniforms.uVapour.value, f.textures.surface);
+  assert.equal(f.world.city.material.uniforms.uLights.value, f.textures.city);
   assert.equal(lamps.length, materials.CLOUD_SPA_LAMP_COUNT); assert.ok(lamps[0].w > 0, "the nearest lanterns light the cotton");
   assert.equal(floor.material.uniforms.uTime, f.scene.getObjectByName("cloud-spa-cotton-cloud").material.uniforms.uTime, "all cotton shares one clock");
   close(clouds.material.uniforms.uWalker.value.y, 70);
@@ -233,40 +346,60 @@ test("quality changes preserve the design and disposal releases every owned reso
   Object.values(f.textures).forEach(t => t.dispose());
 });
 
-test("four detailed city photographs share one narrow-seam surface, while real mountain belts cover every image edge", () => {
-  const scene = new THREE.Scene(), tiles = Array.from({ length: 4 }, () => new THREE.Texture()), city = cityApi.buildCloudSpaCity(scene, tiles, true);
-  scene.updateMatrixWorld(true);
-  const uniforms = city.city.material.uniforms;
-  assert.equal(uniforms.uTiled.value, 1);
-  for (const [index, name] of ["uCityNW", "uCityNE", "uCitySW", "uCitySE"].entries()) assert.equal(uniforms[name].value, tiles[index]);
-  assert.equal(city.city.material.transparent, false, "the city edge is closed by terrain instead of fading away as a flat black rectangle");
-  const mountains = city.root.children.filter(o => o !== city.city);
-  assert.equal(mountains.length, 3);
-  for (const mountain of mountains) {
-    const positions = mountain.geometry.getAttribute("position"), levels = new Set();
-    for (let i = 0; i < positions.count; i++) { assert.ok([positions.getX(i), positions.getY(i), positions.getZ(i)].every(Number.isFinite)); levels.add(Math.round(positions.getY(i))); }
-    assert.ok(levels.size > 35, "each actual mountain belt has varied height and sloping faces");
-    assert.equal(mountain.material.fog, false); assert.equal(mountain.castShadow, false);
+test("the entrance lane, former prop sites and pool seats stay clear while the hall and sofas remain solid", () => {
+  const blocked = (x, z) => layout.CLOUD_SPA_WALLS.some(w =>
+    x > w.minX - .35 && x < w.maxX + .35 && z > w.minZ - .35 && z < w.maxZ + .35);
+  // Both former gate pillars, the rock spring and the flower cart.
+  for (const [x, z] of [[-4.53, 83.28], [-2.17, 81.92], [4.1, 82.5], [7.8, 45.5]]) {
+    assert.equal(blocked(x, z), false, `invisible obstacle at ${x}, ${z}`);
+    assert.ok(distance(layout.resolveCloudSpaWalk(x, z), [x, z]) < 1e-6);
   }
-  for (const side of [-1, 1]) for (const along of [-550, -275, 0, 275, 550]) for (const axis of [0, 1]) {
-    const x = axis ? along : side * 550, z = cityApi.CLOUD_SPA_CITY.z + (axis ? side * 550 : along);
-    const hit = new THREE.Raycaster(new THREE.Vector3(x, 30, z), new THREE.Vector3(0, -1, 0)).intersectObjects(mountains)[0];
-    assert.ok(hit && hit.point.y > -169, `city photo edge (${x},${z}) lies underneath an actual mountain foothill`);
+  for (let z = layout.CLOUD_SPA_SPAWN.z; z > layout.CLOUD_SPA_POOLS[0].z; z -= .25) {
+    for (const x of [-.8, 0, .8]) assert.equal(blocked(x, z), false);
   }
-  city.update(8, .7);
-  for (const mountain of mountains) { assert.equal(mountain.material.uniforms.uTime, uniforms.uTime); assert.equal(mountain.material.uniforms.uNight, uniforms.uNight); }
-  assert.equal(uniforms.uTime.value, 8); assert.equal(uniforms.uNight.value, .7);
-  city.update(NaN, Infinity); assert.equal(uniforms.uTime.value, 8); assert.equal(uniforms.uNight.value, .7);
-  city.dispose(); tiles.forEach(t => t.dispose());
+  for (const seat of layout.CLOUD_SPA_SEATS) assert.equal(blocked(seat.x, seat.z), seat.spotId === "cloud-lounge");
+  for (const side of [-1, 1]) assert.ok(blocked(side * layout.CLOUD_SPA_RESORT.width / 2, layout.CLOUD_SPA_RESORT.z));
 });
 
-test("city fallback remains usable and city disposal preserves injected photos while releasing all four draw resources once", () => {
-  const scene = new THREE.Scene(), tile = new THREE.Texture(), city = cityApi.buildCloudSpaCity(scene, [tile]);
-  assert.equal(city.city.material.uniforms.uTiled.value, 0);
-  let textureDisposals = 0; tile.addEventListener("dispose", () => textureDisposals++);
-  const counts = [];
-  for (const mesh of city.root.children) for (const resource of [mesh.geometry, mesh.material]) { const entry = { count: 0 }; counts.push(entry); resource.addEventListener("dispose", () => entry.count++); }
-  city.dispose(); city.dispose(); city.update(99, 1);
-  assert.equal(counts.length, 8); counts.forEach(entry => assert.equal(entry.count, 1)); assert.equal(textureDisposals, 0); assert.equal(scene.children.length, 0);
-  tile.dispose();
+test("all five terraces look down on the same level light map in every direction", () => {
+  const scene = new THREE.Scene(), lights = new THREE.Texture(), vapour = new THREE.Texture();
+  const city = cityApi.buildCloudSpaCity(scene, lights, vapour);
+  scene.updateMatrixWorld(true);
+  const { uTime, uNight, uLights, uVapour } = city.city.material.uniforms;
+  assert.equal(city.root.children.length, 1);
+  assert.equal(uLights.value, lights);
+  assert.equal(uVapour.value, vapour);
+  assert.ok(city.city.position.y <= -700);
+  assert.equal(city.city.material.depthWrite, false);
+  for (const pool of layout.CLOUD_SPA_POOLS) for (let i = 0; i < 32; i++) {
+    const a = 2 * Math.PI * i / 32;
+    const origin = new THREE.Vector3(pool.x + pool.radius * Math.sin(a), pool.deckY + 1.55, pool.z + pool.radius * Math.cos(a));
+    for (const pitch of [.6, 1.05, Math.PI / 2]) {
+      const direction = new THREE.Vector3(Math.cos(pitch) * Math.sin(a), -Math.sin(pitch), Math.cos(pitch) * Math.cos(a));
+      const hit = new THREE.Raycaster(origin, direction).intersectObject(city.city)[0];
+      assert.ok(hit && hit.uv.distanceTo(new THREE.Vector2(.5, .5)) < .495, "no square image boundary is in the overlook");
+      close(hit.point.y, cityApi.CLOUD_SPA_CITY.y);
+      close(hit.face.normal.y, 1);
+    }
+  }
+  city.update(8, .7);
+  assert.equal(uTime.value, 8); assert.equal(uNight.value, .7);
+  city.update(NaN, Infinity); assert.equal(uTime.value, 8); assert.equal(uNight.value, .7);
+  city.update(42, -1); assert.equal(uNight.value, 0);
+  city.dispose(); lights.dispose(); vapour.dispose();
+});
+
+test("city disposal preserves both borrowed textures and releases its single draw once", () => {
+  const scene = new THREE.Scene(), lights = new THREE.Texture(), vapour = new THREE.Texture();
+  const city = cityApi.buildCloudSpaCity(scene, lights, vapour);
+  const counts = new Map();
+  for (const resource of [city.city.geometry, city.city.material, lights, vapour]) {
+    counts.set(resource, 0);
+    resource.addEventListener("dispose", () => counts.set(resource, counts.get(resource) + 1));
+  }
+  city.update(2, .5); city.dispose(); city.dispose(); city.update(99, 1);
+  assert.deepEqual([...counts.values()], [1, 1, 0, 0]);
+  assert.equal(city.city.material.uniforms.uTime.value, 2);
+  assert.equal(scene.children.length, 0);
+  lights.dispose(); vapour.dispose();
 });

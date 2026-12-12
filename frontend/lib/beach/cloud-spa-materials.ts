@@ -96,20 +96,22 @@ void main(){
   vec3 ambient=mix(uGround,uSky,n.y*.5+.5);
   vec3 light=ambient*(.56+.22*mottle)*mix(.87,1.0,skyExposure)+uLightColor*(.12+.3*wrap);
   light+=uSky*rim+uLightColor*backlight*(1.0-density)*.12;
+  // The open cloud is backlit at night. Keep nearby pools of lantern light
+  // warm instead of lifting the whole terrace to the same white level.
+  light*=mix(vec3(1.0),vec3(.32,.41,.64),uNight);
   vec3 localLight=vec3(0.0);
   for(int i=0;i<${CLOUD_SPA_LAMP_COUNT};i++){
     vec3 d=uLamps[i].xyz-vWorld; float dist=max(.4,length(d));
     localLight+=uLampColor*(uLamps[i].w/(1.0+dist*dist*.085))*(dot(n,d/dist)*.5+.5);
   }
   light+=localLight/(vec3(1.0)+localLight*.35);
-  vec3 color=uTint*(.58+.42*lum)*light;
+  float billow=smoothstep(.37,.94,lum*.76+.24*mottle);
+  vec3 color=uTint*mix(.46,1.09,billow)*light;
   #ifdef DEPTH
-  // Submerged cotton takes on the pool's turquoise, with a lazy caustic shimmer.
+  // The actual floor remains visible through thin water at the rim.
+  // Focused sunlight is evaluated once, at the refracted point in the water shader.
   float wet=smoothstep(0.0,.3,vDepth);
-  color=mix(color,color*vec3(.52,.93,1.0),wet);
-  float caustic=pow(max(0.0,sin(vWorld.x*1.7+uTime*.9)*sin(vWorld.z*1.9-uTime*.7))*.5+.5,6.0)*wet*.3;
-  caustic*=1.0-smoothstep(.12,.5,footprint);
-  color+=vec3(.22,.5,.5)*caustic;
+  color=mix(color,color*vec3(.78,.89,.79),wet);
   // Terrace walls weep: faint sheets slide down every near-vertical face.
   float wall=1.0-smoothstep(.3,.6,abs(n.y));
   float streak=cottonNoise(vec2(atan(n.x,n.z)*7.0+(vWorld.x+vWorld.z)*.6,vWorld.y*1.3-uTime*1.1));

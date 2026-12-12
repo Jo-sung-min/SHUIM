@@ -84,7 +84,7 @@ test("visitors with no joined circles render the discovery card without derefere
   assert.equal(elements(tree, "a").length, mapCount);
   assert.ok(elements(tree, "a").every(link => link.props.href === "/c"));
   assert.equal(occupancyLabels(tree).length, 0, "unknown occupancy is never invented as zero");
-  assert.deepEqual(elements(tree,"img").map(image=>image.props.src),mapIds.map(map => assets.assetUrl(map === "seahideout" ? "/seahideout/window.webp" : map === "cloudspa" ? "/cloudspa/art/city-nw-card-v2.webp" : `/beach/places/${map}-v1.webp`)));
+  assert.deepEqual(elements(tree,"img").map(image=>image.props.src),mapIds.map(map => assets.assetUrl(map === "seahideout" ? "/seahideout/window.webp" : map === "cloudspa" ? "/cloudspa/art/cloud-overlook-card-v3.webp" : `/beach/places/${map}-v1.webp`)));
 });
 
 test("a pinned private circle precedes the primary circle and respects its four-place limit", async () => {
@@ -363,7 +363,7 @@ test("cloud spa photo keeps private membership, independent occupancy and direct
   let tree = harness.render();
   const cloudLink = () => elements(tree, "a").find(link => link.props["data-place"] === "cloudspa");
   assert.equal(cloudLink().props.href, "/cloudspa?communityId=private%20%2F%20two");
-  assert.equal(elements(cloudLink(), "img")[0].props.src, assets.assetUrl("/cloudspa/art/city-nw-card-v2.webp"));
+  assert.equal(elements(cloudLink(), "img")[0].props.src, assets.assetUrl("/cloudspa/art/cloud-overlook-card-v3.webp"));
   assert.equal(harness.requests.filter(request => request.mapId === "cloudspa").length, 1);
   harness.requests.find(request => request.mapId === "beach").resolve({ communityId: "private / two", mapId: "beach", count: 4, capacity: 4 });
   await settle(); tree = harness.render(); assert.ok(cloudLink(), "a full beach does not disable the cloud spa");

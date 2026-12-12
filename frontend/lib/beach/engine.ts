@@ -577,7 +577,7 @@ export class BeachEngine {
     this.renderer.shadowMap.enabled = this.mapId === "beach";
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    this.camera = new THREE.PerspectiveCamera(this.cameraFov(), 1, 0.1, this.mapId === "cloudspa" ? 1600 : 520);
+    this.camera = new THREE.PerspectiveCamera(this.cameraFov(), 1, 0.1, this.mapId === "cloudspa" ? 3200 : 520);
     this.camera.rotation.order = "YXZ";
     this.daylight = this.mapDaylight();
     this.scene.fog = new THREE.Fog(0xffffff, this.daylight.fogNear, this.daylight.fogFar);
@@ -605,9 +605,11 @@ export class BeachEngine {
       this.baikal.setStorm(this.rainNow);
     } else if (this.mapId === "cloudspa") {
       const cloud = this.loadEnvironmentTexture(this.mobile ? "/cloudspa/art/cloud-bank-mobile-v1.webp" : "/cloudspa/art/cloud-bank-v1.webp", true);
-      const cityTiles = ["nw", "ne", "sw", "se"].map(id => this.loadEnvironmentTexture(`/cloudspa/art/city-${id}-v2.webp`, true));
-      for (const tile of cityTiles) tile.anisotropy = Math.min(this.mobile ? 4 : 8, this.renderer.capabilities.getMaxAnisotropy());
-      const city = cityTiles[0];
+      // The direction sky writes display colours directly. Its panorama is shared with the water.
+      const horizon = this.loadEnvironmentTexture("/cloudspa/art/sea-of-clouds-v3.webp", false);
+      this.skyMat.uniforms.uSpaHorizon = { value: horizon };
+      const city = this.loadEnvironmentTexture("/cloudspa/art/city-orbital-v3.webp", true);
+      city.anisotropy = Math.min(this.mobile ? 4 : 8, this.renderer.capabilities.getMaxAnisotropy());
       const surface = this.loadEnvironmentTexture(this.mobile ? "/cloudspa/art/cloud-surface-mobile-v1.webp" : "/cloudspa/art/cloud-surface-v1.webp", true);
       surface.wrapS = surface.wrapT = THREE.MirroredRepeatWrapping;
       surface.anisotropy = Math.min(this.mobile ? 2 : 4, this.renderer.capabilities.getMaxAnisotropy());
@@ -615,8 +617,9 @@ export class BeachEngine {
       const cotton = this.loadEnvironmentTexture("/beach/real/white-cotton-v1.webp", true);
       wood.wrapS = wood.wrapT = cotton.wrapS = cotton.wrapT = THREE.RepeatWrapping;
       cloud.anisotropy = Math.min(this.mobile ? 2 : 4, this.renderer.capabilities.getMaxAnisotropy());
-      this.cloudSpaTextures = [cloud, ...cityTiles, wood, cotton, surface];
-      this.cloudSpa = new CloudSpaWorld(this.scene, this.skyMat.uniforms, { cloud, city, cityTiles, wood, cotton, surface }, this.mobile);
+      const mural = this.loadEnvironmentTexture("/cloudspa/art/moonlit-hanji-v1.webp");
+      this.cloudSpaTextures = [cloud, horizon, city, wood, cotton, surface, mural];
+      this.cloudSpa = new CloudSpaWorld(this.scene, this.skyMat.uniforms, { cloud, city, wood, cotton, surface, mural }, this.mobile);
       this.cove = this.cloudSpa;
       this.eyeHeight = cloudSpaFloorHeight(this.self.x, this.self.z) + EYE;
     } else if (this.mapId === "uyuni") {

@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { createShelterPillowGeometry } from "./shelter-textiles";
-import { CLOUD_SPA_CHANNEL, CLOUD_SPA_CHANNELS, CLOUD_SPA_POOLS, CLOUD_SPA_RESORT, CLOUD_SPA_SEATS, CLOUD_SPA_SPAWN, CLOUD_SPA_TERRACE,
+import { buildLoungeRoof, createLoungeHearth } from "./cloud-spa-lounge";
+import { CLOUD_SPA_CHANNEL, CLOUD_SPA_CHANNELS, CLOUD_SPA_POOLS, CLOUD_SPA_RESORT, CLOUD_SPA_SEATS, CLOUD_SPA_TERRACE,
   cloudSpaChannelPoint, cloudSpaFloorHeight, cloudSpaGroundHeight, cloudSpaIslandRange, cloudSpaIslandSpan, cloudSpaWaterDepth } from "./cloud-spa-layout";
 import { type CloudSpaCottonUniforms, createCloudSpaCottonMaterial } from "./cloud-spa-materials";
 
@@ -68,43 +69,52 @@ export function buildCloudSpaGround(mobile: boolean): CloudSpaGround {
   return { geometry, outline: [...left, ...right.reverse()] };
 }
 
-export function cloudSpaViewGap(angle: number): number {
-  const distance = Math.min(...[Math.PI / 2, Math.PI, Math.PI * 1.5].map(a => Math.abs(Math.atan2(Math.sin(angle - a), Math.cos(angle - a)))));
-  return 1 - THREE.MathUtils.smoothstep(distance, .1, .24);
+export interface CloudSpaFixture {
+  model: "cloud-sofa" | "cedar-light" | "tassel-pendant" | "pine-island" | "tea-ritual";
+  x: number; y: number; z: number; yaw: number; size: number;
 }
 
 export interface CloudSpaScenery {
-  root: THREE.Group; lanterns: readonly THREE.Vector3[];
+  fixtures: readonly CloudSpaFixture[];
+  root: THREE.Group; lanterns: readonly THREE.Vector3[]; hearthLight: THREE.Vector3;
   applyNight(amount: number): void; dispose(): void;
 }
 
 /** Cotton shell beneath the terraces, rill tread slabs, lanterns, seats and the storm-cloud resort. */
-export function buildCloudSpaScenery(parent: THREE.Object3D, textures: { wood: THREE.Texture; cotton: THREE.Texture; surface: THREE.Texture }, mobile: boolean,
+export function buildCloudSpaScenery(parent: THREE.Object3D, textures: { wood: THREE.Texture; cotton: THREE.Texture; surface: THREE.Texture; mural: THREE.Texture }, mobile: boolean,
   outline: readonly CloudSpaOutlinePoint[], cotton: CloudSpaCottonUniforms): CloudSpaScenery {
   const root = new THREE.Group(); root.name = "cloud-spa-scenery"; parent.add(root);
+  const fixtures: CloudSpaFixture[] = [];
   const owned: THREE.BufferGeometry[] = [], materials: THREE.Material[] = [], lanterns: THREE.Vector3[] = [];
   const standard = (name: string, color: number, options: THREE.MeshStandardMaterialParameters = {}) => {
     const material = new THREE.MeshStandardMaterial({ color, roughness: .92, ...options, fog: false }); material.name = name; materials.push(material); return material;
   };
   const cloud = createCloudSpaCottonMaterial("cloud", textures.surface, cotton); materials.push(cloud);
   const marble = standard("cloud-spa-travertine", 0xe8ebe7, { roughness: .6 });
-  const ivory = standard("cloud-spa-linen", 0xe9e3d8, { map: textures.cotton, bumpMap: textures.cotton, bumpScale: .003 });
-  const wood = standard("cloud-spa-oak", 0xc1a37d, { map: textures.wood });
-  const brass = standard("cloud-spa-brass", 0xc0a16c, { roughness: .4, metalness: .55 });
-  const leaves = standard("cloud-spa-leaves", 0x66816f);
-  const amber = standard("cloud-spa-lantern-glass", 0xffe4ab, { emissive: 0xffbc64, emissiveIntensity: 1.1, roughness: .5 });
-  const themeLights = [0xffefcc, 0xffdc8a, 0xc8ffed, 0xffab65, 0xdfc9ff].map((color, index) => standard(`cloud-spa-theme-lantern-${index + 1}`, color, { emissive: color, emissiveIntensity: 1, roughness: .55 }));
+  const ivory = standard("cloud-spa-limestone", 0xf1ce9a, { map: textures.cotton, emissive: 0xc67d38, emissiveIntensity: .18 });
+  const wood = standard("cloud-spa-oak", 0xffd59a, { map: textures.wood, emissiveMap: textures.wood, emissive: 0xffa357, emissiveIntensity: .45, roughness: .58 });
+  const brass = standard("cloud-spa-brass", 0xf1bd68, { roughness: .38, metalness: .56, emissive: 0xad5722, emissiveIntensity: .3 });
+  const tile = standard("cloud-spa-roof-tiles", 0x42495b, { roughness: .47 });
+  const amber = standard("cloud-spa-lantern-glass", 0xffad52, { emissive: 0xff8d31, emissiveIntensity: 1.1, roughness: .5 });
+  // Keep a seat at the exact avatar height even if a model fails to load.
+  const sofa = standard("cloud-spa-seat-fallback", 0xebe4d7, { map: textures.cotton });
+  const lamp = standard("cloud-spa-light-fallback", 0xffe4b4, { emissive: 0xffbe6a, emissiveIntensity: .7 });
+  const pendant = standard("cloud-spa-pendant-fallback", 0xffe4b4, { emissive: 0xffbe6a, emissiveIntensity: .7 });
+  const plaster = standard("cloud-spa-plaster", 0xc48556, { map: textures.cotton, emissive: 0xaa4920, emissiveIntensity: .32 });
+  const rug = standard("cloud-spa-rug", 0xffce89, { vertexColors: true, map: textures.cotton });
+  const mural = new THREE.MeshBasicMaterial({ map: textures.mural, fog: false, toneMapped: false });
+  mural.name = "cloud-spa-moon-window";
+  const hearth = createLoungeHearth(cotton.uTime);
+  materials.push(mural, hearth);
+  const screen = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+  screen.name = "cloud-spa-lit-paper"; materials.push(screen);
   const glass = new THREE.MeshBasicMaterial({ color: 0xdce7eb, transparent: true, opacity: .026, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false });
   glass.name = "cloud-spa-clear-windows"; materials.push(glass);
   const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const sphere = new THREE.SphereGeometry(1, mobile ? 12 : 20, mobile ? 8 : 14), box = new THREE.BoxGeometry(1, 1, 1);
   const soft = new RoundedBoxGeometry(1, 1, 1, 2, .12), cylinder = new THREE.CylinderGeometry(1, 1, 1, 16);
   const pillow = createShelterPillowGeometry(); pillow.deleteAttribute("color");
-  const plane = new THREE.PlaneGeometry(1, 1), arch = new THREE.TorusGeometry(1, .035, 6, 28, Math.PI);
-  const crescent = new THREE.TorusGeometry(.62, .16, 8, 32, Math.PI * 1.55);
-  const starShape = new THREE.Shape();
-  for (let i = 0; i <= 10; i++) { const a = i * Math.PI / 5 + Math.PI / 2, r = i % 2 ? .29 : .67; if (i === 0) starShape.moveTo(Math.cos(a) * r, Math.sin(a) * r); else starShape.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
-  const star = new THREE.ExtrudeGeometry(starShape, { depth: .07, bevelEnabled: true, bevelThickness: .025, bevelSize: .025, bevelSegments: 1 }); star.translate(0, 0, -.035);
+  const plane = new THREE.PlaneGeometry(1, 1);
   const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), euler = new THREE.Euler();
   let detailZ = 0;
   const place = (material: THREE.Material, geometry: THREE.BufferGeometry, x: number, y: number, z: number, sx: number, sy: number, sz: number, rx = 0, ry = 0, rz = 0) => {
@@ -112,33 +122,14 @@ export function buildCloudSpaScenery(parent: THREE.Object3D, textures: { wood: T
     piece.applyMatrix4(matrix);
     if (!batches.has(material)) batches.set(material, []); batches.get(material)!.push(piece);
   };
-  const lantern = (x: number, y: number, z: number, scale = 1) => {
-    lanterns.push(new THREE.Vector3(x, y + .45 * scale, z + detailZ));
-    place(brass, cylinder, x, y + .08 * scale, z, .28 * scale, .13 * scale, .28 * scale);
-    place(amber, sphere, x, y + .41 * scale, z, .20 * scale, .32 * scale, .20 * scale);
-    place(brass, cylinder, x, y + .75 * scale, z, .25 * scale, .06 * scale, .25 * scale);
-    for (let i = 0; i < 4; i++) {
-      const a = i * Math.PI / 2;
-      place(brass, cylinder, x + Math.sin(a) * .21 * scale, y + .42 * scale, z + Math.cos(a) * .21 * scale, .012 * scale, .65 * scale, .012 * scale);
-    }
-  };
-  const themedLantern = (index: number, x: number, y: number, z: number, yaw: number) => {
-    const cy = y + 1.22, glow = themeLights[index]; lanterns.push(new THREE.Vector3(x, cy, z));
-    place(brass, cylinder, x, y + .10, z, .45, .18, .45); place(brass, cylinder, x, y + .6, z, .065, 1.0, .065);
-    if (index === 0) place(glow, crescent, x, cy, z, 1.25, 1.25, 1.25, 0, yaw, -.45);
-    if (index === 1) place(glow, star, x, cy, z, 1.15, 1.15, 1.15, 0, yaw);
-    if (index === 2) {
-      for (const [dx, dy, size] of [[-.5, -.05, .42], [0, .18, .57], [.53, 0, .39]]) place(glow, sphere, x + Math.cos(yaw) * dx, cy + dy, z - Math.sin(yaw) * dx, size, size * .8, size * .62);
-    }
-    if (index === 3) {
-      place(glow, sphere, x, cy, z, .58, .72, .58); place(brass, cylinder, x, cy + .72, z, .27, .08, .27); place(brass, cylinder, x, cy - .72, z, .27, .08, .27);
-      for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; place(brass, arch, x, cy, z, .60, .72, .60, 0, a, Math.PI / 2); }
-    }
-    if (index === 4) {
-      place(glass, sphere, x, cy, z, .72, .72, .72);
-      for (let i = 0; i < 5; i++) { const a = i * 2.399; place(glow, star, x + Math.cos(a) * .42, cy + Math.sin(a) * .38, z + Math.sin(i) * .22, .2, .2, .2, 0, yaw + i * .5); }
-      place(brass, cylinder, x, cy - .72, z, .55, .06, .55);
-    }
+  // Anchors are shared by the models, the water's reflections and the point lights.
+  const fixture = (model: CloudSpaFixture["model"], x: number, y: number, z: number, size: number, yaw = 0) => {
+    fixtures.push({ model, x, y, z: z + detailZ, size, yaw });
+    if (model !== "cedar-light" && model !== "tassel-pendant") return;
+    const hanging = model === "tassel-pendant";
+    const cy = y + size * (hanging ? .60 : .395);
+    lanterns.push(new THREE.Vector3(x, cy, z + detailZ));
+    place(hanging ? pendant : lamp, cylinder, x, cy, z, size * .23, size * .8, size * .23);
   };
   // One tapered cotton body hangs beneath the whole scalloped outline, meeting the terrace top exactly along its edge.
   const shell = new THREE.BufferGeometry(), shellPositions: number[] = [], shellUvs: number[] = [], shellIndices: number[] = [], shellLayers = 10;
@@ -160,15 +151,10 @@ export function buildCloudSpaScenery(parent: THREE.Object3D, textures: { wood: T
   }
   lip.setAttribute("position", new THREE.Float32BufferAttribute(lipPositions, 3)); lip.setAttribute("uv", new THREE.Float32BufferAttribute(lipUvs, 2)); lip.setIndex(lipIndices); lip.computeVertexNormals();
   batches.get(cloud)!.push(lip);
-  for (const [poolIndex, pool] of CLOUD_SPA_POOLS.entries()) {
-    // Lanterns stand only on this pool's own shelf, never in a neighbouring basin, a rill, or the newcomer's first view.
-    for (let i = 0; i < 8; i++) {
-      const a = i * Math.PI / 4, radius = pool.radius + 2, x = pool.x + Math.sin(a) * radius, z = pool.z + Math.cos(a) * radius, y = cloudSpaFloorHeight(x, z);
-      if (Math.abs(y - pool.deckY) < .02 && Math.hypot(x - CLOUD_SPA_SPAWN.x, z - CLOUD_SPA_SPAWN.z) > 4) themedLantern(poolIndex, x, y, z, a);
-    }
-    for (const seat of CLOUD_SPA_SEATS.filter(seat => seat.spotId === pool.spotId)) {
-      place(marble, soft, seat.x, seat.avatarY - .25, seat.z, 1.65, .5, 1.1, 0, seat.yaw);
-    }
+  // Keep the water and the skyline uninterrupted. The submerged ledges are the
+  // physical seats shared with the server, not decorative furniture.
+  for (const seat of CLOUD_SPA_SEATS) {
+    if (seat.spotId !== "cloud-lounge") place(marble, sphere, seat.x, seat.avatarY - .52, seat.z, 1.24, .52, .95, 0, seat.yaw);
   }
   // Rill treads are real slabs resting on the hidden ramp, so the steps stay crisp whatever the terrain grid does.
   const { halfWidth, steps, rise, run, sill } = CLOUD_SPA_CHANNEL;
@@ -179,53 +165,236 @@ export function buildCloudSpaScenery(parent: THREE.Object3D, textures: { wood: T
       place(marble, box, x, top - rise * (k + 1) - .3, z, halfWidth * 2 - .1, .6, run + .02, 0, yaw);
     }
     for (const side of [-1, 1]) {
-      const [x, z] = cloudSpaChannelPoint(channel, channel.upper.radius - .5, side * (halfWidth + .7));
-      lantern(x, cloudSpaFloorHeight(x, z), z, .85);
+      const [x, z] = cloudSpaChannelPoint(channel, channel.upper.radius - .06, side * (halfWidth + .54));
+      const y = cloudSpaFloorHeight(x, z);
+      place(marble, soft, x, y - .07, z, .94, .4, .84, 0, yaw);
+      place(brass, box, x, y + .15, z, .75, .04, .7, 0, yaw);
+      fixture("cedar-light", x, y + .17, z, .89, yaw);
     }
   }
-  for (const z of [90.6, 96, 113]) for (const side of [-1, 1]) lantern(side * 20.5, CLOUD_SPA_RESORT.floorY, z, 1.2);
 
-  // A single palatial silhouette grows from one storm cloud, with a generous lit entrance below.
+  // The roof, facade and tea room share the same centreline as the walkable hall.
   const hall = CLOUD_SPA_RESORT, fy = hall.floorY;
   detailZ = hall.z - 101;
-  for (const x of [-19, 19]) place(marble, box, x, fy + 4.8, 101, .5, 9.6, 25);
-  place(marble, box, 0, fy + 4.8, 113.5, 38, 9.6, .5);
-  place(marble, box, 0, hall.ceilingY + .12, 101, 38.5, .24, 25.5);
-  for (const side of [-1, 1]) {
-    place(marble, box, side * 12, fy + .3, 88.5, 14, .6, .35);
-    place(glass, plane, side * 12, fy + 3.9, 88.49, 13.7, 6.6, 1);
-    place(marble, box, side * 12, fy + 8.8, 88.5, 14, 3.2, .38);
-    for (const x of [side * 5, side * 12, side * 19]) place(brass, cylinder, x, fy + 4.2, 88.3, .13, 8.4, .13);
-    place(brass, arch, side * 12, fy + 3.3, 88.28, 6.7, 4.1, 1);
-    place(marble, soft, side * 10.7, fy + .16, 101, 2.05, .32, 6.65);
-    place(ivory, soft, side * 11.42, fy + .95, 101, .46, 1.58, 6.55);
-    for (const dz of [-3.12, 3.12]) place(ivory, soft, side * 10.7, fy + .74, 101 + dz, 2.03, .84, .38);
-    for (const dz of [-2, 0, 2]) place(ivory, soft, side * 10.5, fy + .46, 101 + dz, 1.55, .28, 1.9);
-    for (const dz of [-2, 2]) place(ivory, pillow, side * 11.12, fy + 1.13, 101 + dz, .84, .28, .72, 0, 0, side * Math.PI / 2);
-    for (const z of [91, 111]) {
-      place(marble, sphere, side * 16, fy + .75, z, .85, .75, .85);
-      for (let i = 0; i < 7; i++) {
-        const a = i * 2.399;
-        place(leaves, sphere, side * 16 + Math.sin(a) * .45, fy + 1.65 + i % 3 * .3, z + Math.cos(a) * .45, .22, .85, .3, .35, a);
-      }
+  const roofMaterials = { tile, wood, brass, light: amber };
+  buildLoungeRoof(mobile, (kind, part) => {
+    place(roofMaterials[kind], part, 0, hall.ceilingY, 101, 1, 1, 1);
+    part.dispose();
+  });
+  for (const x of [-19, 19]) place(plaster, box, x, fy + 5.2, 101, .5, 10.4, 25);
+  place(plaster, box, 0, fy + 5.2, 113.5, 38, 10.4, .5);
+  // Bake the diffuse falloff of the light behind each paper screen into its
+  // vertices. All the screens share one draw and require no extra point lights.
+  const panel = new THREE.PlaneGeometry(1, 1, 18, 24);
+  const uv = panel.getAttribute("uv"), paper: number[] = [];
+  for (let i = 0; i < uv.count; i++) {
+    const u = uv.getX(i), v = uv.getY(i);
+    const glow = Math.sin(Math.PI * u) ** .42 * Math.sin(Math.PI * v) ** .62;
+    const falloff = glow * (.44 + .56 * Math.exp(-11 * (v - .34) ** 2));
+    const fibre = 1 + .032 * Math.sin(i * 14.28);
+    paper.push((.26 + 1.48 * falloff) * fibre, (.068 + .60 * falloff) * fibre, (.022 + .15 * falloff) * fibre);
+  }
+  panel.setAttribute("color", new THREE.Float32BufferAttribute(paper, 3));
+  const shoji = (x: number, z: number, width: number, yaw: number) => {
+    const dx = Math.cos(yaw), dz = -Math.sin(yaw);
+    place(screen, panel, x, fy + 4.55, z, width, 6.9, 1, 0, yaw);
+    const frameX = x - dz * .064, frameZ = z + dx * .064;
+    for (let i = -3; i <= 3; i++) {
+      const offset = width * i / 6;
+      place(wood, box, frameX + dx * offset, fy + 4.55, frameZ + dz * offset, i % 3 ? .047 : .16, 7.1, .10, 0, yaw);
     }
-    for (const z of [94, 108]) {
-      lantern(side * 14.5, fy + 1.1, z, 1.5);
-      place(wood, cylinder, side * 14.5, fy + .55, z, .55, 1.1, .55);
+    for (const h of [1.1, 1.55, 2, 5.9, 7.47, 8]) {
+      place(wood, box, frameX, fy + h, frameZ, width + .18, h === 8 || h === 1.1 ? .19 : .06, .12, 0, yaw);
+    }
+  };
+  // Deep timber soffits, fan rafters and warm recessed light wells.
+  const ceiling = hall.ceilingY;
+  place(wood, box, 0, ceiling + .1, 101, 39.1, .35, 26.2);
+  for (let i = -21; i <= 21; i++) {
+    const x = i * .97, lift = 1.95 * (x / 22) ** 4;
+    place(wood, cylinder, x, ceiling - .27 + lift * .53, 87.34, .15, 3.55, .15, Math.PI / 2 + Math.atan(lift / 3.55));
+    place(brass, cylinder, x, ceiling - .27 + lift, 85.6, .151, .09, .151, Math.PI / 2);
+  }
+  for (const x of [-17.95, -11.8, -5.1, 5.1, 11.8, 17.95]) {
+    place(wood, box, x, ceiling - .36, 101, .42, .72, 25.2);
+    place(amber, box, x, ceiling - .725, 101, .065, .016, 24.9);
+  }
+  for (const z of [89, 95, 101, 107, 113]) {
+    place(wood, box, 0, ceiling - .58, z, 37.6, .62, .46);
+    place(brass, box, 0, ceiling - .90, z, 37.6, .036, .35);
+  }
+  for (let i = -4; i <= 4; i++) {
+    place(wood, box, i * 1.05, ceiling - .2, 101, .15, .35, 24);
+  }
+  // Light on both sides of the upper paper screens. The large lower windows
+  // stay clear at eye height, including the entire width of the central opening.
+  for (const x of [-15.5, -8.5, 0, 8.5, 15.5]) {
+    const width = x === 0 ? 10 : 7;
+    for (const sign of [-1, 1]) {
+      place(screen, panel, x, fy + 8.51, 88.5 + sign * .14, width, 2.12, 1, 0, sign === -1 ? Math.PI : 0);
+      for (let i = -4; i <= 4; i++) {
+        place(wood, box, x + i * width / 8, fy + 8.51, 88.5 + sign * .2, i % 4 ? .065 : .17, 2.23, .11);
+      }
+      for (const h of [7.8, 9.19]) place(wood, box, x, fy + h, 88.5 + sign * .2, width, .066, .12);
     }
   }
-  place(brass, arch, 0, fy + 3, 88.2, 5, 6.7, 1);
-  place(ivory, soft, 0, fy + .035, 101, 25, .06, 9, 0);
-  place(wood, soft, 0, fy + .42, 101, 4.6, .84, 2.9);
-  place(marble, soft, 0, fy + .9, 101, 4.7, .12, 3);
-  place(wood, soft, 0, fy + 1.1, 110.8, 13, 2.2, 1.5);
-  place(brass, box, 0, fy + 2.23, 110.8, 13.2, .06, 1.7);
-  for (const x of [-5, 0, 5]) lantern(x, fy + 2.27, 110.8, 1.4);
-  // The storm cloud around the hall is drawn as photographic billboards (see CloudSpaWorld), so nothing solid stands here.
-  for (const x of [-14, -7, 0, 7, 14]) {
-    place(brass, cylinder, x, fy + 8.75, 99.8, .035, 3.1, .035);
-    place(amber, sphere, x, fy + 6.95, 99.8, .7, .4, .7);
-    place(brass, cylinder, x, fy + 6.68, 99.8, .77, .055, .77);
+  place(wood, box, 0, fy + 9.83, 88.5, 39, .72, .85);
+  place(wood, box, 0, fy + 7.28, 88.5, 38.6, .48, .84);
+  place(brass, box, 0, fy + 7.05, 88.5, 38.7, .085, .9);
+  for (const side of [-1, 1]) {
+    place(wood, box, side * 12, fy + .35, 88.5, 14, .7, .48);
+    place(brass, box, side * 12, fy + .7, 88.5, 14, .085, .54);
+    place(glass, plane, side * 12, fy + 3.87, 88.49, 13.7, 6.35, 1);
+    for (const bay of [8.52, 15.43]) {
+      for (const edge of [-1, 1]) {
+        for (const offset of [2.28, 2.68]) place(wood, box, side * (bay + edge * offset), fy + 3.9, 88.45, .08, 6.39, .16);
+        for (const h of [1.16, 1.59, 6.18, 6.58]) place(wood, box, side * (bay + edge * 2.78), fy + h, 88.45, 1.08, .08, .16);
+      }
+    }
+    for (const offset of [5.17, 12, 18.83]) {
+      const x = side * offset;
+      place(wood, cylinder, x, fy + 3.64, 88.4, .31, 7.28, .31);
+      place(ivory, cylinder, x, fy + .28, 88.4, .40, .56, .40);
+      for (const h of [.59, 6.26, 6.49]) place(brass, cylinder, x, fy + h, 88.4, .35, .094, .35);
+      for (let k = 0; k < 3; k++) place(wood, box, x, fy + 6.57 + k * .2, 88.4, 1.03 + k * .72, .21, .95 + k * .21);
+    }
+    const lampX = side * 5.84;
+    place(wood, box, lampX, fy + 7.21, 87.6, .21, .28, 1.9);
+    place(brass, cylinder, lampX - .072, fy + 6.48, 86.94, .028, 1.32, .028);
+    fixture("tassel-pendant", lampX, fy + 3.44, 86.94, 2.4);
+    shoji(side * 14.33, 113.12, 6.3, Math.PI);
+    for (const offset of [-4.3, 4.3]) shoji(side * 18.56, 101 + offset, 8.43, -side * Math.PI / 2);
+    place(wood, box, side * 18.52, fy + 8.65, 101, .38, .6, 24.5);
+    place(wood, box, side * 18.52, fy + .38, 101, .38, .76, 24.5);
+    place(sofa, soft, side * 10.7, fy + .16, 101, 2.05, .32, 6.65);
+    place(sofa, soft, side * 11.42, fy + .95, 101, .46, 1.58, 6.55);
+    for (const dz of [-3.12, 3.12]) place(sofa, soft, side * 10.7, fy + .74, 101 + dz, 2.03, .84, .38);
+    for (const dz of [-2, 0, 2]) place(sofa, soft, side * 10.5, fy + .46, 101 + dz, 1.55, .28, 1.9);
+    for (const dz of [-2, 2]) place(sofa, pillow, side * 11.12, fy + 1.13, 101 + dz, .84, .28, .72, 0, 0, side * Math.PI / 2);
+    fixture("cloud-sofa", side * 10.58, fy + .064, 101, 6.64, -side * Math.PI / 2);
+    // Short end tables complete each seating group. The long wall niche holds the pine.
+    for (const dz of [-4.08, 4.08]) {
+      const x = side * 10.68;
+      place(wood, soft, x, fy + .395, 101 + dz, 1.50, .66, 1.18);
+      place(brass, box, x, fy + .735, 101 + dz, 1.50, .035, 1.18);
+      place(ivory, soft, x, fy + .796, 101 + dz, 1.55, .09, 1.23);
+      fixture("cedar-light", x, fy + .841, 101 + dz, 1.08, -side * Math.PI / 2);
+    }
+    place(wood, box, side * 17.16, fy + .44, 101, 2.75, .88, 8.07);
+    place(ivory, soft, side * 17.16, fy + .94, 101, 2.8, .12, 8.2);
+    fixture("pine-island", side * 17.05, fy + 1, 101, 2.64, -side * Math.PI / 2);
+    fixture("cedar-light", side * 17.05, fy + 1, 101 + side * 3, .95);
+  }
+  place(wood, box, 0, fy + 9.34, 113, 37.5, .32, .38);
+  place(wood, box, 0, fy + .38, 113, 37.5, .76, .38);
+  // Thin walnut floorboards and a brass-bound textile below the conversation area.
+  place(wood, box, 0, fy - .02, 101, 37.6, .054, 25);
+  const boards = standard("cloud-spa-walnut-floor", 0xffd498, { map: textures.wood, roughness: .42, vertexColors: true });
+  const plank = new THREE.PlaneGeometry(37.6, .493, 72, 1);
+  const boardPos = plank.getAttribute("position"), boardUv = plank.getAttribute("uv");
+  for (let row = 0; row < 50; row++) {
+    const z = 88.75 + row * .5, wash: number[] = [];
+    for (let i = 0; i < boardPos.count; i++) {
+      const x = Math.abs(boardPos.getX(i));
+      // Bake broad pools of indirect light so they remain visible from the baths.
+      const fire = Math.exp(-((z - 110) ** 2 + Math.max(x - 3, 0) ** 2) * .24);
+      const paper = Math.exp(-Math.min(19 - x, 114 - z) * .35);
+      const light = .75 + .08 * Math.sin(row * 8) + 1.6 * fire + 2.1 * paper;
+      wash.push(light * 2, light * 1.36, light);
+      boardUv.setXY(i, boardPos.getX(i) / 6 + row * .37, boardPos.getY(i) * .31 + row * .22);
+    }
+    plank.setAttribute("color", new THREE.Float32BufferAttribute(wash, 3));
+    place(boards, plank, 0, fy + .014, z, 1, 1, 1, -Math.PI / 2);
+  }
+  plank.dispose();
+  place(brass, soft, 0, fy + .025, 101, 25.13, .056, 10.33);
+  // Soft contact shadows ground the table and both seating groups on the rug.
+  // World-space distances keep the edge the same width on either axis.
+  const weave = new THREE.PlaneGeometry(25, 10.2, 100, 48);
+  const pos = weave.getAttribute("position"), threads: number[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const x = Math.abs(pos.getX(i)), z = Math.abs(pos.getY(i));
+    const table = Math.hypot(Math.max(0, x - 2.19), Math.max(0, z - 1.35));
+    const sofa = Math.hypot(Math.max(0, Math.abs(x - 10.6) - .95), Math.max(0, z - 4.55));
+    const distance = Math.min(table, sofa);
+    const shade = 1 - .77 * Math.exp(-distance * 2.2);
+    const rim = Math.min(12.5 - x, 5.1 - z);
+    const border = rim < .42 || (rim > .6 && rim < .82);
+    const light = shade * (.62 + .65 * Math.exp(-.045 * (x ** 2 + z ** 2)) +
+      .85 * Math.exp(-.3 * ((x - 10.68) ** 2 + (z - 4) ** 2)));
+    threads.push(light * (border ? .46 : 1.48), light * (border ? .12 : 1.04), light * (border ? .075 : .86));
+  }
+  weave.setAttribute("color", new THREE.Float32BufferAttribute(threads, 3));
+  place(rug, weave, 0, fy + .064, 101, 1, 1, 1, -Math.PI / 2); weave.dispose();
+  place(wood, soft, 0, fy + .24, 101, 4.1, .4, 2.4);
+  place(amber, box, 0, fy + .38, 101, 4.18, .04, 2.47);
+  place(wood, soft, 0, fy + .62, 101, 4.6, .44, 2.9);
+  place(brass, box, 0, fy + .82, 101, 4.64, .032, 2.94);
+  place(ivory, soft, 0, fy + .9, 101, 4.7, .12, 3);
+  const tray = (x: number, y: number, z: number, size: number, yaw: number) => {
+    // The tray stands on four short feet. Shade the stone directly underneath.
+    const shadow = new THREE.PlaneGeometry(size * 1.5, size, 20, 16);
+    const uv = shadow.getAttribute("uv"), tones: number[] = [];
+    for (let i = 0; i < uv.count; i++) {
+      const r = Math.hypot(uv.getX(i) - .5, uv.getY(i) - .5);
+      const shade = .32 + .68 * THREE.MathUtils.smoothstep(r, .13, .48);
+      tones.push(shade, shade, shade);
+    }
+    shadow.setAttribute("color", new THREE.Float32BufferAttribute(tones, 3));
+    shadow.rotateX(-Math.PI / 2);
+    place(stoneTop, shadow, x, y + .002, z, 1, 1, 1, 0, yaw);
+    shadow.dispose();
+    fixture("tea-ritual", x, y, z, size, yaw);
+  };
+  const stoneTop = standard("cloud-spa-tea-stone", 0xf1ce9a, { vertexColors: true, roughness: .6, map: textures.cotton, emissive: 0xc67d38, emissiveIntensity: .18 });
+  tray(0, fy + .96, 101, 2.35, Math.PI + .25);
+  // A luminous landscape recessed into the slatted wall. The overlapping
+  // walnut, brass and paper rings keep their depth when seen from the sofas.
+  const moonY = fy + 5.92;
+  place(screen, panel, 0, fy + 5.1, 113.16, 20, 8.5, 1, 0, Math.PI);
+  for (let i = -25; i <= 25; i++) {
+    place(wood, box, i * .4, fy + 5.1, 112.97, .30, 8.6, .24);
+  }
+  const disc = new THREE.CircleGeometry(1, 80);
+  const moonFrame = new THREE.TorusGeometry(1, .031, 8, 80);
+  place(mural, disc, 0, moonY, 112.69, 2.96, 2.96, 1, 0, Math.PI);
+  place(brass, moonFrame, 0, moonY, 112.65, 2.98, 2.98, 2);
+  place(wood, moonFrame, 0, moonY, 112.66, 3.13, 3.13, 6);
+  place(amber, moonFrame, 0, moonY, 112.82, 3.23, 3.23, 2.5);
+  for (const side of [-1, 1]) {
+    place(wood, box, side * 10.25, fy + 4.78, 112.95, .39, 9.56, .54);
+    place(brass, box, side * 10.25, fy + 4.78, 112.66, .053, 9.56, .04);
+    for (const h of [2.96, 3.24, 7.74, 8.02]) place(wood, box, side * 5.02, fy + h, 112.8, 10, .1, .1);
+  }
+  panel.dispose(); disc.dispose(); moonFrame.dispose();
+  // The recessed hearth fits the existing console footprint. A deep sill,
+  // gilded surround and charred billets stand in front of the moving flame.
+  place(wood, box, 0, fy + .44, 110.86, 12.85, .88, 1.49);
+  place(ivory, box, 0, fy + .82, 110.81, 13.02, .18, 1.64);
+  const hearthLight = new THREE.Vector3(0, fy + 1.55, 109.1 + detailZ);
+  place(tile, box, 0, fy + 1.61, 110.98, 8.15, 1.52, 1.02);
+  place(hearth, plane, 0, fy + 1.61, 110.46, 7.95, 1.45, 1, 0, Math.PI);
+  for (let i = -6; i <= 6; i++) {
+    const tilt = Math.sin(i * 4);
+    place(tile, cylinder, i * .565, fy + 1.01, 110.32, .081, .68, .081, 0, .16 * tilt, Math.PI / 2 + .25 * tilt);
+    place(tile, cylinder, i * .565, fy + .945, 110.19, .059, .57, .059, 0, 0, Math.PI / 2);
+  }
+  for (const side of [-1, 1]) {
+    place(ivory, box, side * 5.23, fy + 1.63, 110.86, 2.39, 1.46, 1.48);
+    place(brass, box, side * 4.04, fy + 1.63, 110.13, .085, 1.46, .14);
+    for (let i = 0; i < 7; i++) place(wood, box, side * (4.31 + i * .33), fy + 1.63, 110.1, .19, 1.46, .14);
+  }
+  place(brass, box, 0, fy + 2.35, 110.8, 13, .08, 1.55);
+  place(ivory, box, 0, fy + 2.47, 110.8, 13.2, .16, 1.7);
+  for (const x of [-5.5, 5.5]) fixture("cedar-light", x, fy + 2.55, 110.8, 1.36);
+  fixture("pine-island", -3.32, fy + 2.55, 110.8, 1.7, Math.PI);
+  tray(3.32, fy + 2.55, 110.8, 1.31, Math.PI - .12);
+  // Pendants hang from the ceiling above the tea table, clear of the entrance.
+  for (const x of [-2.8, 0, 2.8]) {
+    const height = x === 0 ? 2.12 : 1.76;
+    const drop = x === 0 ? 2.55 : 3.97;
+    place(brass, cylinder, x + .03 * height, hall.ceilingY - drop / 2, 101, .024, drop, .024);
+    fixture("tassel-pendant", x, hall.ceilingY - drop - height, 101, height, Math.PI);
   }
   // Warm coves separate the clear indoor lounge from the storm-cloud shell above it.
   for (const side of [-1, 1]) place(amber, box, side * 18.5, hall.ceilingY - .12, 101, .10, .08, 24);
@@ -237,10 +406,18 @@ export function buildCloudSpaScenery(parent: THREE.Object3D, textures: { wood: T
     if (material === glass) mesh.renderOrder = 4;
     if (material === cloud) mesh.renderOrder = 1;
   }
-  for (const geometry of [sphere, box, soft, cylinder, pillow, plane, arch, crescent, star]) geometry.dispose();
+  for (const geometry of [sphere, box, soft, cylinder, pillow, plane]) geometry.dispose();
   let disposed = false;
-  return { root, lanterns,
-    applyNight(amount) { if (!disposed) { const value = THREE.MathUtils.clamp(amount, 0, 1); amber.emissiveIntensity = .35 + value * .95; themeLights.forEach(m => m.emissiveIntensity = .35 + value * .85); } },
+  return { root, lanterns, fixtures, hearthLight,
+    applyNight(amount) {
+      if (disposed) return;
+      const value = THREE.MathUtils.clamp(amount, 0, 1);
+      screen.color.setRGB(.65 + .35 * value, .74 + .26 * value, 1 - .16 * value);
+      wood.emissiveIntensity = .12 + value * .30;
+      plaster.emissiveIntensity = .065 + value * .24;
+      amber.emissiveIntensity = .35 + value * .87;
+      lamp.emissiveIntensity = pendant.emissiveIntensity = .35 + value * .85;
+    },
     dispose() { if (disposed) return; disposed = true; root.removeFromParent(); root.clear(); owned.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); },
   };
 }

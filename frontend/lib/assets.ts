@@ -29,6 +29,7 @@ export function assetUrl(path: string): string {
       return process.env.NEXT_PUBLIC_SOROW_BRAND_PUBLISHED === "1" ? `${BASE}${url.pathname}${url.search}${url.hash}` : path;
     }
     const publicMedia = ROOT_MEDIA.has(url.pathname)
+      || /^\/cloudspa\/models\/[\w-]+\.glb$/.test(url.pathname)
       || (/^\/(?:(?:beach|feed|moru)\/|(?:garden|cloudspa|baikal)\/art\/)/.test(url.pathname) && /\.(?:avif|webp|png|jpe?g|gif|svg|glb|gltf|ktx2|basis|bin|mp3)$/i.test(url.pathname));
     return publicMedia ? `${BASE}${url.pathname}${url.search}${url.hash}` : path;
   } catch { return path; }

@@ -489,6 +489,12 @@
       "contentType": "image/webp"
     },
     {
+      "key": "cloudspa/art/city-orbital-v3.webp",
+      "bytes": 1149142,
+      "sha256": "8e8449f4b292303815ff9dea5a3bc96eacff591674715bdf5879bedd6e2cee21",
+      "contentType": "image/webp"
+    },
+    {
       "key": "cloudspa/art/city-se-v2.webp",
       "bytes": 1042654,
       "sha256": "dac368a0ec1272bd445ff907035186fc9dd65ed951f9be9f04b78e6aadd83eee",
@@ -513,6 +519,12 @@
       "contentType": "image/webp"
     },
     {
+      "key": "cloudspa/art/cloud-overlook-card-v3.webp",
+      "bytes": 113634,
+      "sha256": "72185b6259daa5bf0ecb2197a1234a3fc49d4face8ee6f8c8a4db4b7aed5bf92",
+      "contentType": "image/webp"
+    },
+    {
       "key": "cloudspa/art/cloud-surface-mobile-v1.webp",
       "bytes": 28376,
       "sha256": "f6efbfa68f38bb50dbb3d8e23ff47774f787752f14da6e1d672f190a1998d2e6",
@@ -523,6 +535,72 @@
       "bytes": 73008,
       "sha256": "f53c5b7f51278c8ffb7dba83196f922f0fbcdbe6ee028ab4e5b3782771545c6b",
       "contentType": "image/webp"
+    },
+    {
+      "key": "cloudspa/art/moonlit-hanji-v1.webp",
+      "bytes": 429064,
+      "sha256": "ab91bd750b7e10e3999bdc9c2dccdf25681f3b677f7d3fd2ce8c383a5c4f4396",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "cloudspa/art/sea-of-clouds-v3.webp",
+      "bytes": 209426,
+      "sha256": "64f1225d4023df2ea2827573f38a4093ea8303924405dafefe49b1db9d7b9a64",
+      "contentType": "image/webp"
+    },
+    {
+      "key": "cloudspa/models/cedar-light-mobile-v1.glb",
+      "bytes": 93916,
+      "sha256": "967ace8303323d4a3b1f04dcf6ae289f2a09e0859ff73d14d6ddd91638783e1d",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "cloudspa/models/cloud-sofa-mobile-v1.glb",
+      "bytes": 346672,
+      "sha256": "8b1356247367d7c2c201b5996a09ae9631667fe45e59f3ac87ec57651906a9d7",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "cloudspa/models/pine-island-mobile-v1.glb",
+      "bytes": 648560,
+      "sha256": "a81ce98c18a4f9778c4a659e1264a1e89ceafe442204fec50323c47b56a1de2d",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "cloudspa/models/tassel-pendant-mobile-v1.glb",
+      "bytes": 72932,
+      "sha256": "fbf86305da90f5e2da1e6ecd98a417d0cd1b8b9152baedd6df48b15e7c53f84b",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "cloudspa/models/tea-ritual-mobile-v1.glb",
+      "bytes": 281908,
+      "sha256": "eae4b587a8644fe741938f6ef3c3475a5c430d2fd7156de46e9d6546cc54e5af",
+      "contentType": "model/gltf-binary"
+    },
+    {
+      "key": "cloudspa/previews/cedar-light-v1.png",
+      "bytes": 82094,
+      "sha256": "74920f718f03b6094ad8f34fb27e687fca2fd5c0fbf00c4cc0d4d53598e36c92",
+      "contentType": "image/png"
+    },
+    {
+      "key": "cloudspa/previews/cloud-sofa-v1.png",
+      "bytes": 173102,
+      "sha256": "5da938ee1a54ba777cefee8b2bb535f8ef444671b0f4d6ae898b91d596ed4c39",
+      "contentType": "image/png"
+    },
+    {
+      "key": "cloudspa/previews/pine-island-v1.png",
+      "bytes": 197168,
+      "sha256": "d3f7220ef99348d61ebd6ef58e70f0d007e08a991f66bb14c12254736af9b4a1",
+      "contentType": "image/png"
+    },
+    {
+      "key": "cloudspa/previews/tea-ritual-v1.png",
+      "bytes": 105132,
+      "sha256": "8ede463042158b410460366f2e0d57c310fc1a2d6c2517967fce9ae09b8403fe",
+      "contentType": "image/png"
     },
     {
       "key": "favicon.svg",

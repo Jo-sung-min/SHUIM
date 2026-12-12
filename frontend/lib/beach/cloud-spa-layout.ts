@@ -209,6 +209,8 @@ const rect = (x: number, z: number, width: number, depth: number): ShelterCollid
 export const CLOUD_SPA_WALLS: readonly ShelterCollider[] = [
   rect(-19, 104, .5, 25), rect(19, 104, .5, 25), rect(0, 116.5, 38, .5),
   rect(-12, 91.5, 14, .35), rect(12, 91.5, 14, .35),
-  rect(-10.7, 104, 2.05, 6.65), rect(10.7, 104, 2.05, 6.65),
+  // Three-seat sofas with a low end table at either arm, and the two wall niches.
+  rect(-10.7, 104, 2.05, 9.35), rect(10.7, 104, 2.05, 9.35),
+  rect(-17.16, 104, 2.8, 8.2), rect(17.16, 104, 2.8, 8.2),
   rect(0, 104, 4.6, 2.9), rect(0, 113.8, 13, 1.5),
 ];

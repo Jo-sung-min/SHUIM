@@ -8,6 +8,14 @@ import { assetsFor } from "./assets-fixture.mjs";
 import { readAssetBytes } from "./asset-bytes-fixture.mjs";
 
 const CDN = "https://cdn.sorow.co.kr";
+test("the cloud spa's light map, sky, lounge mural and preview match the CDN manifest", async () => {
+  for (const name of ["city-orbital-v3", "sea-of-clouds-v3", "cloud-overlook-card-v3", "moonlit-hanji-v1"]) {
+    const path = `/cloudspa/art/${name}.webp`;
+    assert.equal(assetsFor().assetUrl(path), CDN + path);
+    const bytes = await readAssetBytes(path);
+    assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+  }
+});
 test("the spring water recording is served by the app, not the CDN", () => {
   assert.equal(assetsFor().assetUrl("/audio/onsen-water-v1.mp3"), "/audio/onsen-water-v1.mp3");
 });
@@ -64,7 +72,7 @@ test("CDN mapping leaves API, private uploads, external images and app navigatio
     "/beach/%2e%2e/api/photo.jpg", "/beach", "/beach/models/source.json", "/manifest.webmanifest",
     "/offline.html", "/sw.js", "//private.example/photo.jpg",
     "/garden?communityId=jc-exam", "/cloudspa?communityId=jc-exam", "/uyuni?communityId=jc-exam",
-    "/garden/private/photo.webp", "/cloudspa/uploads/photo.webp", "/cloudspa/art/manifest.json",
+    "/garden/private/photo.webp", "/cloudspa/uploads/photo.webp", "/cloudspa/art/manifest.json", "/cloudspa/models/notes.json",
     "/garden/art/../../api/photo.jpg", "/cloudspa/art/%2e%2e/%2e%2e/uploads/photo.jpg",
     "https://uploads.example/photo.jpg?signature=abc", `${CDN}/beach/chars-v2.png`, "blob:local-photo", "data:image/png;base64,AA==",
   ]) assert.equal(assetUrl(path), path);

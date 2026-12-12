@@ -269,7 +269,11 @@ export function gardenDaylightAt(hourIn: number): Daylight {
 export function cloudSpaDaylightAt(hourIn: number): Daylight {
   const base = uyuniDaylightAt(hourIn);
   const night = Math.max(0, Math.min(1, base.stars));
+  // A low arc across the open side of the baths keeps the moon and its
+  // reflection in view together. Lighting and both sky passes use this vector.
+  const phase = base.hour * Math.PI / 12;
   return { ...base,
+    moon: normalize([-.67 * Math.sin(phase), .32 * Math.cos(phase), -1]),
     fog: mixRgb([0.69, 0.78, 0.88], [0.055, 0.08, 0.14], night), fogNear: 105, fogFar: 460,
     cloud: mixRgb([0.96, 0.97, 1], [0.54, 0.63, 0.79], night),
     tint: mixRgb([1, 0.98, 0.96], [0.81, 0.85, 0.95], night),
