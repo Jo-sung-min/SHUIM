@@ -15,8 +15,9 @@ uniform float uLamp;
 uniform sampler2D uRoomOcc;
 uniform float uHasRoomOcc;
 // Every warm source in this room at once, no shadow maps: soft wrapped diffuse, ceiling spots with a real cone, the room's first light breathing.
-vec3 cozyIrradiance(vec3 p, vec3 n, int room) {
+vec3 cozyIrradiance(vec3 p, vec3 n, int room, out vec3 bounce) {
   vec3 sum = vec3(0.0);
+  bounce = vec3(0.0);
   int first = room * ${BAIKAL_COZY_PER_ROOM};
   for (int i = first; i < first + COZY_COUNT; i++) {
     vec3 l = uCozyPos[i].xyz - p;
@@ -26,7 +27,11 @@ vec3 cozyIrradiance(vec3 p, vec3 n, int room) {
     float diffuse = max(cosine, 0.0) * 0.8 + (cosine * 0.5 + 0.5) * 0.2;
     float cone = uCozyTint[i].a > 0.5 ? smoothstep(0.66, 0.93, L.y) : 1.0;
     float power = uCozyPos[i].w * (i == first ? uFireGlow : uLamp);
-    sum += uCozyTint[i].rgb * power * diffuse * cone / d2;
+    vec3 source = uCozyTint[i].rgb * power;
+    sum += source * diffuse * cone / d2;
+    // Light returned by the surrounding timber is broader than the source.
+    // A downlight illuminates a smaller patch of wood than an exposed flame.
+    bounce += source * ((1.0 - 0.72 * uCozyTint[i].a) / (d2 + 2.25));
   }
   return sum;
 }
@@ -86,9 +91,27 @@ const FRAG_BODY = `
   int cozyRoomId = int(vCozyRoomIndex + 0.5);
   float cozyEnv = uRoomEnv[cozyRoomId];
   float cozyShade = cozyShellShade(cozyLocal, cozyNormal) * cozyFloorShade(cozyLocal, cozyNormal, cozyRoomId);
-  vec3 cozyLight = cozyIrradiance(cozyLocal, cozyNormal, cozyRoomId);
+  vec3 bounce;
+  vec3 cozyLight = cozyIrradiance(cozyLocal, cozyNormal, cozyRoomId, bounce);
   reflectedLight.directDiffuse += cozyLight * BRDF_Lambert(material.diffuseColor);
-  reflectedLight.indirectDiffuse *= cozyShade * cozyEnv;
+  reflectedLight.indirectDiffuse *= cozyEnv;
+  // Spill from local flames matters most in the candle room where the shared
+  // environment probe is deliberately dimmed. Keep the exterior path unlit.
+  if (cozyLocal.x <= ${glsl(c.maxX)} && cozyLocal.x >= ${glsl(c.minX)} &&
+      cozyLocal.z >= ${glsl(c.minZ)} && cozyLocal.z <= ${glsl(c.maxZ)}) {
+    bounce *= vec3(1.0, 0.79, 0.68) * mix(0.59, 0.12, cozyEnv) * (1.0 - 0.28 * cozyNormal.y);
+    // The east window gives lake-facing folds a cool edge, even without a reflection probe.
+    float windowReach = smoothstep(${glsl(c.minX)}, ${glsl(c.maxX)}, cozyLocal.x);
+    float windowFacing = max(dot(cozyNormal, vec3(0.92, 0.39, 0.0)), 0.0);
+    vec3 skylight = mix(vec3(0.74, 0.85, 1.0), vec3(0.16, 0.26, 0.52), uLamp);
+    bounce += skylight * windowReach * (0.14 + 0.86 * windowFacing);
+    // Ease the shadows on dark wood as the eye adapts to candlelight. Leave
+    // highlights, direct firelight and the black seams between boards intact.
+    float adaptation = 0.62 * pow2(1.0 - cozyEnv);
+    vec3 albedo = mix(material.diffuseColor, sqrt(max(material.diffuseColor, vec3(0.0))), adaptation);
+    reflectedLight.indirectDiffuse += bounce * BRDF_Lambert(albedo);
+  }
+  reflectedLight.indirectDiffuse *= cozyShade;
   reflectedLight.directDiffuse *= mix(1.0, cozyShade, 0.55);
   reflectedLight.indirectSpecular *= mix(1.0, cozyShade, 0.6) * cozyEnv;
   #ifdef COZY_FABRIC

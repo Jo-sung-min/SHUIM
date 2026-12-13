@@ -9,6 +9,7 @@ import { BaikalSnow } from "./baikal-snow";
 import { BaikalVapor } from "./baikal-vapor";
 import { type BaikalBake, bakeBaikalRoomOcclusion, bakeBaikalTextures } from "./baikal-bake";
 import { BaikalPost } from "./baikal-post";
+import { buildBaikalLodge } from "./baikal-lodge";
 
 export interface BaikalWalker { x: number; z: number; moving?: boolean }
 const OCCLUSION_LAYER = 5;
@@ -112,6 +113,7 @@ export class BaikalWorld {
   private readonly hummocks: ReturnType<typeof buildBaikalHummocks>;
   private readonly shore: ReturnType<typeof buildBaikalShore>;
   private readonly cabin: ReturnType<typeof buildBaikalCabin>;
+  private lodge?: ReturnType<typeof buildBaikalLodge>;
   private readonly snow: BaikalSnow;
   private readonly vapor: BaikalVapor;
   private readonly fires: StoveFire[];
@@ -195,6 +197,11 @@ export class BaikalWorld {
     if (mobile) this.lamps[2].visible = false;
     this.snow = new BaikalSnow(this.root, this.shared, mobile);
     this.vapor = new BaikalVapor(this.root, this.shared, this.cabin.chimneys, mobile);
+  }
+
+  loadLodge() {
+    this.lodge ??= buildBaikalLodge(this.cabin, this.shared, this.mobile);
+    return this.lodge.ready;
   }
 
   applyDaylight(d: Daylight) {
@@ -379,6 +386,7 @@ export class BaikalWorld {
 
   dispose() {
     if (this.disposed) return; this.disposed = true;
+    this.lodge?.dispose();
     this.snow.dispose(); this.vapor.dispose(); for (const fire of this.fires) fire.dispose(); this.cabin.dispose(); this.hummocks.dispose(); this.shore.dispose();
     if (this.candleFlames) { this.candleFlames.geometry.dispose(); this.candleFlames.dispose(); } this.candleMaterial?.dispose();
     this.post?.dispose(); this.baked?.dispose(); this.occlusion?.dispose(); this.roomCube?.dispose(); this.cleanCube?.dispose(); this.environment?.dispose(); this.pmrem?.dispose();

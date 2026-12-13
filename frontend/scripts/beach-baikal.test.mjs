@@ -405,3 +405,88 @@ test("the sky has no flickering points on the far shore and snow has no wind in 
   const snow = shaders.slice(shaders.indexOf("const SNOW_VERT"), shaders.indexOf("const SNOW_FRAG"));
   assert.doesNotMatch(snow, /uWind|uDrift/);
 });
+
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { assets } from "./assets-fixture.mjs";
+
+const lodgeIds = ["gable", "logs", "portal", "library", "sofa", "fir", "tea", "star"];
+async function lodgeFixture(readModel, mobile = false) {
+  const root = new THREE.Group(), roof = new THREE.Group(), sofa = new THREE.Group(), paths = [];
+  roof.name = "baikal-roof-quilt";
+  root.add(roof, sofa);
+  class LocalLoader extends GLTFLoader {
+    loadAsync(path) { paths.push(path); return readModel(this, path); }
+  }
+  const { buildBaikalKilims } = await load("../lib/beach/baikal-kilim.ts", { ...layout, ...cozy }, ["buildBaikalKilims"]);
+  const { buildBaikalLodge } = await load("../lib/beach/baikal-lodge.ts", {
+    ...layout, ...cozy, ...assets, buildBaikalKilims, GLTFLoader: LocalLoader, MeshoptDecoder,
+  }, ["buildBaikalLodge"]);
+  const cabin = { root, occluders: [], sofaFallback: [sofa] };
+  const lodge = buildBaikalLodge(cabin, materials.createBaikalUniforms({ uTime: { value: 0 } }), mobile);
+  return { root, roof, sofa, paths, ...lodge };
+}
+
+test("the eight bundled Baikal models decode offline, fit the mobile budget and release shared resources once", async () => {
+  let bytes = 0;
+  const lodge = await lodgeFixture(async (loader, path) => {
+    // Decode actual meshopt geometry. Node has no browser image decoder.
+    loader.register(parser => ({
+      name: "EXT_texture_webp",
+      async loadTexture(index) {
+        const { images, textures } = parser.json;
+        const image = images[textures[index].extensions.EXT_texture_webp.source];
+        const data = await parser.getDependency("bufferView", image.bufferView);
+        assert.equal(Buffer.from(data).toString("ascii", 8, 12), "WEBP");
+        return new THREE.Texture();
+      },
+    }));
+    const data = await readFile(new URL(`../public${path}`, import.meta.url));
+    bytes += data.length;
+    return loader.parseAsync(data.buffer.slice(data.byteOffset, data.byteOffset + data.length), "");
+  }, true);
+  await lodge.ready;
+  assert.deepEqual(lodge.paths.sort(), lodgeIds.map(id => `/baikal/models/${id}-mobile-v1.glb`).sort());
+  assert.ok(bytes < 3_000_000, `models weigh ${bytes} bytes`);
+  assert.ok(!lodge.roof.visible && !lodge.sofa.visible);
+  const resources = new Set();
+  for (const id of lodgeIds) {
+    const batches = lodge.root.children.filter(mesh => mesh.name === `baikal-tripo-${id}`);
+    assert.ok(batches.length, id);
+    for (const mesh of batches) {
+      assert.ok(mesh.isInstancedMesh && mesh.count && mesh.geometry.index.count && mesh.material.map, id);
+      assert.ok(mesh.instanceMatrix.array.every(Number.isFinite), id);
+      const maps = Object.values(mesh.material).filter(item => item instanceof THREE.Texture);
+      for (const item of [mesh, mesh.geometry, mesh.material, ...maps]) resources.add(item);
+    }
+  }
+  const disposals = new Map();
+  for (const item of resources) item.addEventListener("dispose", () => disposals.set(item, (disposals.get(item) ?? 0) + 1));
+  lodge.dispose(); lodge.dispose();
+  assert.equal(lodge.root.children.length, 2);
+  for (const item of resources) assert.equal(disposals.get(item), 1, item.type);
+});
+
+test("a failed Baikal download leaves the original roof and sofas available", async () => {
+  const lodge = await lodgeFixture(async () => { throw new Error("offline"); });
+  await lodge.ready;
+  assert.ok(lodge.roof.visible && lodge.sofa.visible);
+  assert.equal(lodge.root.children.length, 2);
+  lodge.dispose();
+});
+
+test("a GLB arriving after departure is released without mounting or hiding existing furniture", async () => {
+  const late = Promise.withResolvers();
+  const lodge = await lodgeFixture(async (_, path) => {
+    if (path.includes("/sofa-")) return late.promise;
+    throw new Error("offline");
+  });
+  lodge.dispose();
+  const map = new THREE.Texture(), mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map }));
+  const disposed = new Set();
+  for (const item of [map, mesh.geometry, mesh.material]) item.addEventListener("dispose", () => disposed.add(item));
+  late.resolve({ scene: new THREE.Group().add(mesh) });
+  await lodge.ready;
+  assert.equal(disposed.size, 3);
+  assert.ok(lodge.sofa.visible && lodge.root.children.length === 2);
+});

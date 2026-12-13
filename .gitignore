@@ -71,6 +71,8 @@ Thumbs.db
 !frontend/public/garden/art/*.webp
 !frontend/public/cloudspa/art/*.webp
 !frontend/public/baikal/lodge-v1.webp
+!frontend/public/baikal/models/*-mobile-v1.glb
+/output/baikal/
 !frontend/public/seahideout/window.webp
 !frontend/public/seahideout/models/*-mobile-v1.glb
 /output/sea-hideout/

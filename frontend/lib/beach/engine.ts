@@ -44,7 +44,7 @@ import { HIDEOUT_SKY } from "./sea-hideout-water";
 import { claimedHideoutSeat, HIDEOUT_FIRE, HIDEOUT_LEAN_BACK, HIDEOUT_SEAT_REACH, hideoutCameraFree, hideoutCeiling, hideoutOrbit, hideoutSeats, isHideoutSpot, resolveHideoutWalk } from "./sea-hideout-layout";
 import { BaikalWorld } from "./baikal";
 import { BAIKAL_SKY_FRAGMENT } from "./baikal-sky";
-import { BAIKAL_COLLIDERS, BAIKAL_SEATS, BAIKAL_SEAT_REACH, BAIKAL_WALLS, baikalCeilingHeight, baikalFloorHeight, baikalForSpot, baikalStormAt, claimedBaikalSeat, insideBaikalCabin, nearbyBaikalPlace, resolveBaikalWalk } from "./baikal-layout";
+import { BAIKAL_CABINS, BAIKAL_COLLIDERS, BAIKAL_SEATS, BAIKAL_SEAT_REACH, BAIKAL_SPAWN, BAIKAL_WALLS, baikalCeilingHeight, baikalFloorHeight, baikalForSpot, baikalStormAt, claimedBaikalSeat, insideBaikalCabin, nearbyBaikalPlace, resolveBaikalWalk } from "./baikal-layout";
 import { GARDEN_SKY_FRAGMENT } from "./garden-shader";
 import { boatBobAt, boatHeadingAt, boatSeatAt, isWater as gardenIsWater, GARDEN_OBSTACLES, GARDEN_PIERS, GARDEN_SEATS, GARDEN_WALLS, HALL, PIER_Y, claimedGardenSeat, gardenCeilingHeight, gardenFloorHeight, gardenPavilionForSpot, gardenRainAt, insideHall, nearbyGardenPavilion, pierEnd, resolveGardenWalk, type BoatStop } from "./garden-layout";
 import type { BoatRideState, RemoteRider } from "./garden-boat";
@@ -599,8 +599,14 @@ export class BeachEngine {
     this.rainOverride = opts.rainOverride ?? null;
     this.skin = opts.skin;
     this.view = opts.view ?? "first";
-    this.self = { x: opts.spawn.x, z: opts.spawn.z, yaw: opts.spawn.yaw, moving: false, pitch: 0.07, bobT: 0 };
-    this.orbitYaw = opts.spawn.yaw;
+    const spawn = opts.spawn;
+    // The landscape framing crops out the lodge on narrow screens. Aim the
+    // initial portrait view at the first cabin. Saved cameras still take precedence.
+    const frameCabin = this.mapId === "baikal" && Math.abs(spawn.z - BAIKAL_SPAWN.z) <= .5
+      && canvas.clientWidth < canvas.clientHeight;
+    const yaw = frameCabin ? Math.atan2(spawn.x - BAIKAL_CABINS[0].x, spawn.z - BAIKAL_CABINS[0].z) : spawn.yaw;
+    this.self = { x: spawn.x, z: spawn.z, yaw, moving: false, pitch: 0.07, bobT: 0 };
+    this.orbitYaw = yaw;
     this.mobile = typeof navigator !== "undefined" && (navigator.maxTouchPoints > 0 || /Android|iPhone|iPad/i.test(navigator.userAgent));
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance", stencil: false, depth: true });
     this.renderer.setClearColor(0x000000, 1);
@@ -635,6 +641,7 @@ export class BeachEngine {
       }
       this.baikalTextures = [wood, cotton, snow, ice];
       this.baikal = new BaikalWorld(this.scene, this.skyMat.uniforms, { wood, cotton, snow, ice }, this.mobile, this.renderer);
+      this.assetLoads.push(this.baikal.loadLodge());
       this.cove = this.baikal;
       this.eyeHeight = baikalFloorHeight(this.self.x, this.self.z) + EYE;
       // Arrive in the storm as it is now rather than watching it build from a clear sky.

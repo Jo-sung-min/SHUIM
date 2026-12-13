@@ -235,7 +235,8 @@ export interface BaikalCabin {
   hearthFlames: readonly boolean[];
   cabinLights: readonly { position: THREE.Vector3; color: number; gain: number }[];
   /** Opaque geometry the top-down contact shadow bake looks at. */
-  occluders: readonly THREE.Object3D[];
+  occluders: THREE.Object3D[];
+  sofaFallback: readonly THREE.Mesh[];
   /** Pieces left out of the room capture. */
   captureHidden: readonly THREE.Object3D[];
   setEnvironment(environment: THREE.Texture): void;
@@ -293,6 +294,8 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
   const wax = indoor("baikal-ceramic", 0xffffff, { roughness: .38 });
   const lampGlow = indoor("baikal-lamp-glass", 0xffefdc, { emissive: 0xffffff, emissiveIntensity: 2.2, roughness: .5 }, { glowVertex: true });
   const charred = standard("baikal-charred-timber", 0x4a3a2e, { map: baked?.planks ?? textures.wood, normalMap: baked?.planksNormal, roughness: .86 });
+  charred.emissiveMap = charred.map;
+  charred.emissive.setRGB(.11, .065, .038);
   const snow = standard("baikal-roof-snow", 0xf1f6fb, { roughness: 1 });
   const glass = createBaikalGlassMaterial(shared); materials.push(glass);
   const sage = indoor("baikal-refuge-ceramic", 0x859d86, { roughness: .45 });
@@ -302,6 +305,7 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
   environmentTargets.forEach(material => { material.envMapIntensity = material === floor ? .78 : material === iron || material === brass ? 1.1 : .5; });
 
   const common = new Map<THREE.Material, THREE.BufferGeometry[]>(), world = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const sofas = new Map<THREE.Material, THREE.BufferGeometry[]>();
   let batches = common;
   const box = new THREE.BoxGeometry(1, 1, 1), cylinder = new THREE.CylinderGeometry(1, 1, 1, 18), disc = new THREE.CircleGeometry(1, 18), sphere = new THREE.SphereGeometry(1, 16, 12);
   const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(), euler = new THREE.Euler(0, 0, 0, "YXZ");
@@ -336,7 +340,8 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
   place(floor, once(boardBox(c.maxX - c.minX, .1, width, .17, true)), (c.minX + c.maxX) / 2, fy - .05, centreZ);
   place(charred, once(boardBox(c.maxX - c.minX + .5, .5, width + .5, .2)), (c.minX + c.maxX) / 2, fy - .35, centreZ, 1, 1, 1, 0, 0, 0, 0x7a6a5c);
   place(charred, once(boardBox(c.porchMaxX - c.maxX, .14, width + .4, .14, true)), (c.maxX + c.porchMaxX) / 2, fy - .07, centreZ, 1, 1, 1, 0, 0, 0, 0xd8b896);
-  place(charred, once(boardBox(.7, .14, 2.8, .14)), c.porchMaxX + .3, fy - .28, 0, 1, 1, 1, 0, 0, 0, 0xc0a080);
+  place(charred, once(boardBox(2.8, .42, width + .2, .2)), c.porchMaxX - 1.5, fy - .35, centreZ);
+  place(charred, once(boardBox(.84, .36, 2.8, .14)), c.porchMaxX + .28, fy - .39, 0, 1, 1, 1, 0, 0, 0, 0xc0a080);
   place(charred, once(boardBox(c.wall, c.lowEave + .3, width + c.wall, .2)), c.minX, fy + (c.lowEave + .3) / 2, centreZ);
   const roofStart = c.minX - .8, roofEnd = c.eaveMaxX + .4, roofRun = roofEnd - roofStart, roofMidX = (roofStart + roofEnd) / 2, roofLength = roofRun / Math.cos(pitch), roofMidY = baikalRoofHeight(roofMidX);
   place(charred, once(boardBox(roofLength, .24, width + 2 * c.sideEave, .2)), roofMidX, roofMidY + .12, centreZ, 1, 1, 1, 0, 0, pitch, 0x6b5a4c);
@@ -375,7 +380,19 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
       place(snow, cone, eave - random() * .1, eaveY - length / 2, z, 1 + random() * .9, length, 1 + random() * .9, Math.PI, 0, 0, 0xd9ecf7);
     }
   }
-  for (const z of [c.minZ + .4, c.maxZ - .4]) place(charred, cylinder, c.porchMaxX - .3, (fy + roofY(c.porchMaxX - .3)) / 2, z, .11, roofY(c.porchMaxX - .3) - fy, .11, 0, 0, 0, 0xa98a6c);
+  for (const z of [c.minZ + .4, c.maxZ - .4]) {
+    const x = c.porchMaxX - .3, direction = z < centreZ ? 1 : -1;
+    place(charred, cylinder, x, (fy + roofY(x)) / 2, z, .16, roofY(x) - fy, .16, 0, 0, 0, 0xa98a6c);
+    place(charred, box, x, 6.35, z + direction * 1.1, .24, 3.12, .24, direction * Math.PI / 4);
+    for (const y of [fy + .24, 5.17, 7.22]) place(brass, cylinder, x, y, z, .19, .1, .19);
+    // Copper porch lights mark the edge of the deck.
+    place(iron, box, x + .24, 2.88, z, .54, .06, .06);
+    place(iron, cylinder, x + .46, 2.69, z, .018, .4, .018);
+    place(lampGlow, once(new THREE.CylinderGeometry(.17, .17, .5, 8)), x + .46, 2.16, z, 1, 1, 1, 0, 0, 0, 0xffb55b);
+    for (const y of [1.89, 2.43]) place(iron, cylinder, x + .46, y, z, .215, .07, .215);
+    for (const sign of [-1, 1]) place(iron, box, x + .46, 2.16, z + sign * .19, .028, .54, .028);
+    place(iron, once(new THREE.ConeGeometry(.28, .18, 8)), x + .46, 2.55, z);
+  }
   place(charred, once(boardBox(.5, .08, 2.4, .12)), -14.6, fy + .45, 9.4, 1, 1, 1, 0, 0, 0, 0xc9a783);
   for (const dz of [-1.05, 1.05]) place(iron, box, -14.6, fy + .2, 9.4 + dz, .42, .4, .06);
   place(charred, once(boardBox(.06, .46, 2.4, .12)), -14.95, fy + .72, 9.4, 1, 1, 1, 0, 0, 0, 0xc9a783);
@@ -479,6 +496,8 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
       for (const z of [z0, mid, z1]) place(walnut, box, glassX - .06, (sill + head) / 2, z, .1, head - sill, .07, 0, 0, 0, 0x7e6a56);
       for (const y of [sill, head]) place(walnut, box, glassX - .06, y, mid, .12, .08, z1 - z0 + .07, 0, 0, 0, 0x7e6a56);
       place(walnut, box, glassX - .2, sill - .03, mid, .3, .05, z1 - z0 + .3, 0, 0, 0, 0x9b8669);
+      for (const z of [z0, z1]) place(charred, box, glassX + .16, (sill + head) / 2, z, .26, head - sill, .18);
+      for (const y of [sill, head]) place(charred, box, glassX + .23, y, mid, .4, .17, z1 - z0 + .52);
     }
     place(walnut, box, glassX - .06, doorHead, 0, .12, .1, c.doorMaxZ - c.doorMinZ + .14, 0, 0, 0, 0x7e6a56);
     for (const z of [c.doorMinZ, c.doorMaxZ]) place(walnut, box, glassX - .06, (fy + doorHead) / 2, z, .12, doorHead - fy, .1, 0, 0, 0, 0x7e6a56);
@@ -519,7 +538,7 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
     place(iron, box, stoveX, fy + .515, -.725, .54, .03, .02); place(iron, box, stoveX, fy + .985, -.725, .54, .03, .02);
     place(iron, box, stoveX + .3, fy + .75, -.68, .016, .2, .03);
     place(iron, cylinder, stoveX, base + tall + .025, stoveZ, drum + .025, .05, drum + .025);
-    const flueTop = baikalRoofHeight(stoveX) + .9, flueBase = base + tall + .05;
+    const flueTop = baikalRoofHeight(stoveX) + 2.7, flueBase = base + tall + .05;
     place(iron, cylinder, stoveX, (flueBase + flueTop) / 2, stoveZ, .095, flueTop - flueBase, .095);
     place(iron, cylinder, stoveX, flueTop + .08, stoveZ, .15, .12, .15);
     zPane(stoveX - .22, stoveX + .22, fy + .52, fy + .98, fy + .98, -.72, 1);
@@ -530,8 +549,10 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
   };
   const pillow = (w: number, d: number, t: number, seed: number) => once(cushionGeometry(w, d, t, seed, mobile ? 10 : 16, knitTile));
 
-  /* ---- first warmth: a bright glass room with sofas and cushions, and nothing else to look at ---- */
+  /* ---- first warmth: the reading room ---- */
   const furnishWarm = () => {
+    // Keep both sofas in independent batches until the upholstered model is ready.
+    batches = sofas;
     /** Laid out in its own frame: lx runs along the seat row, +lz is the back. */
     const sofa = (cx: number, cz: number, fx: number, fz: number, length: number, seats: number, depth = 1.12) => {
       const rx = -fz, rz = fx, theta = Math.atan2(-rz, rx);
@@ -560,6 +581,13 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
     scatter(sideSofa, knit, pillow(.56, .56, .2, 8.2), -1.72, .86, .12, FOREST, -1.2, .16);
     scatter(sideSofa, boucle, pillow(.5, .5, .2, 9.6), -1.34, .84, .04, IVORY, -1.26, -.14);
     scatter(sideSofa, knit, pillow(.52, .52, .19, 10.4), 1.42, .86, .1, CAMEL, -1.2, -.2);
+    batches = world;
+    // A low oval tea table. The tray sits on the top at floor + .52.
+    place(walnut, cylinder, -20.45, fy + .47, 6.05, .62, .10, 1.18, 0, 0, 0, 0xc9a47c);
+    for (const dz of [-.65, .65]) {
+      place(walnut, cylinder, -20.45, fy + .22, 6.05 + dz, .21, .42, .21);
+      place(brass, cylinder, -20.45, fy + .045, 6.05 + dz, .32, .05, .32);
+    }
     place(walnut, once(softBoxGeometry(.8, .08, .8, { radius: .02, seg: 2 })), -18.6, fy + .05, 12.2, 1, 1, 1, 0, 0, 0, 0x57493c);
     place(boucle, once(softBoxGeometry(1.0, .34, 1.0, { radius: .16, bulge: .025, seg: 9, tile })), -18.6, fy + .09 + .17, 12.2, 1, 1, 1, 0, 0, 0, OATMEAL);
     place(boucle, once(softBoxGeometry(.82, .24, .78, { radius: .1, crown: .05, bulge: .02, sag: .03, wrinkle: .006, seed: 1.7, seg: mobile ? 8 : 12, tile })), -18.52, fy + .43 + .1, 12.2, 1, 1, 1, 0, 0, 0, CREAM);
@@ -583,7 +611,7 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
       const roof = roofY(-20.4) - .1;
       place(iron, cylinder, -20.4, (roof + y) / 2, z, .007, roof - y, .007);
       place(iron, cylinder, -20.4, y + .15, z, .04, .05, .04);
-      place(lampGlow, sphere, -20.4, y, z, .15, .15, .15, 0, 0, 0, 0xffbd7a); lamp(-20.4, y, z, 1.25);
+      place(lampGlow, sphere, -20.4, y, z, .074, .074, .074, 0, 0, 0, 0xffbd7a); lamp(-20.4, y, z, 1.25);
     }
     for (const x of [-19.2, -24.8]) {
       const y = roofY(x) - .22 - .5;
@@ -721,7 +749,28 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
   BAIKAL_CABINS.forEach((site, cabinIndex) => {
     offsetX = site.offsetX; offsetZ = site.offsetZ;
     for (const z of [c.minZ - .6, c.maxZ + .6]) lamp(c.porchMaxX + 1.4, fy + .95, z);
+    for (const z of [c.minZ + .4, c.maxZ - .4]) lamp(c.porchMaxX + .16, 2.16, z, 1.6);
     const glassy = site.id === "warm", dark = site.id === "aurora", snug = site.id === "refuge";
+    // Cables sag between the posts. The bulbs share the brass, filament and halo batches.
+    const bulb = once(new THREE.SphereGeometry(1, 7, 5));
+    const festoon = (x: number, z0: number, z1: number, top: number, sag: number, count: number) => {
+      const path = (t: number) => new THREE.Vector3(x, top - sag * 4 * t * (1 - t), z0 + (z1 - z0) * t);
+      place(iron, once(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([path(0), path(.5), path(1)]), 20, .014, 5)), 0, 0, 0);
+      for (let i = 0; i < count; i++) {
+        const p = path((i + .5) / count);
+        place(brass, cylinder, x, p.y - .048, p.z, .031, .096, .031);
+        place(lampGlow, bulb, x, p.y - .13, p.z, .062, .086, .062, 0, 0, 0, i % 3 === 0 ? 0xff9c48 : 0xffd18c);
+        lamp(x, p.y - .13, p.z, .62);
+      }
+    };
+    for (const z of [-1.6, 6, 13.6]) place(walnut, cylinder, -13.32, 7.12, z, .027, .8, .027);
+    for (const z of [-1.6, 6]) festoon(-13.32, z, z + 7.6, 6.78, dark ? .45 : .92, dark ? 8 : 13);
+    if (glassy) {
+      for (const z of [-1.6, 6]) festoon(-29.02, z, z + 7.6, 3.96, .69, 12);
+    } else if (snug) {
+      for (const z of [1.65, 5.25, 8.85]) festoon(-15.61, z, z + 3.6, 3.83, .45, 8);
+      for (const z of [3.4, 7, 10.6]) place(iron, cylinder, -15.62, 5.67, z, .014, 2.56, .014);
+    }
     const inner = snug ? plaster : oak, innerTint = dark ? 0x5e5044 : undefined;
     const shell = glassy ? partShell : fullShell, lining = glassy ? partLiner : fullLiner;
     place(charred, shell, 0, 0, c.minZ - c.wall / 2); place(charred, shell, 0, 0, c.maxZ - c.wall / 2);
@@ -773,6 +822,11 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
   for (const [material, pieces] of world) {
     const mesh = new THREE.Mesh(merged(pieces), material); mesh.name = common.has(material) ? `${material.name}-rooms` : material.name; mesh.frustumCulled = false; root.add(mesh); occluders.push(mesh);
   }
+  const sofaFallback = Array.from(sofas, ([material, pieces]) => {
+    const mesh = new THREE.Mesh(merged(pieces), material);
+    mesh.name = "baikal-sofa-" + material.name;
+    root.add(mesh); occluders.push(mesh); return mesh;
+  });
   const normalizedPanes = panes.map(p => p.index ? p.toNonIndexed() : p);
   const glassGeometry = mergeGeometries(normalizedPanes, false)!;
   new Set([...panes, ...normalizedPanes]).forEach(p => p.dispose()); owned.push(glassGeometry);
@@ -793,7 +847,7 @@ export function buildBaikalCabin(parent: THREE.Object3D, textures: BaikalTexture
   glowMaterial.name = "baikal-lamp-glow"; materials.push(glowMaterial);
   const glows = new THREE.Mesh(glowGeometry, glowMaterial); glows.name = "baikal-lamp-glow"; glows.frustumCulled = false; glows.renderOrder = 7; root.add(glows);
   let disposed = false;
-  return { root, lamps, candles, chimneys, hearth: hearths[0], hearths, hearthFlames, cabinLights, occluders, captureHidden: [glassMesh, glows],
+  return { root, lamps, candles, chimneys, hearth: hearths[0], hearths, hearthFlames, cabinLights, occluders, sofaFallback, captureHidden: [glassMesh, glows],
     setEnvironment(environment) {
       if (disposed) return;
       for (const material of environmentTargets) { material.envMap = environment; material.needsUpdate = true; }

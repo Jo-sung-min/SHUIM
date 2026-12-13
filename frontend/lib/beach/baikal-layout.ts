@@ -258,8 +258,9 @@ const FIRST_CABIN_WALLS: readonly ShelterCollider[] = [
 const STOVE = rect(-23.4, -1.1, 1.1, 1.1), LOG_RACK = rect(-25.4, -1.2, 1.2, .9), PORCH_BENCH = rect(-14.6, 9.4, .55, 2.4);
 const LONG_BED = rect(-23.8, 6.05, 2.6, 6.4), NORTH_BED = rect(-22, 12.08, 4.8, 3.05), WINDOW_BED = rect(-18.72, 12.3, 1.35, 1.8);
 const CABIN_FURNITURE: Record<BaikalCabinId, readonly ShelterCollider[]> = {
-  warm: [STOVE, LOG_RACK, PORCH_BENCH, rect(-23.1, 6.05, 1.0, 6.4), rect(-22, 11.45, 4.4, 1.3), rect(-18.6, 12.2, 1.0, 1.0)],
-  refuge: [STOVE, PORCH_BENCH, LONG_BED, NORTH_BED, WINDOW_BED, rect(-24.6, 2.45, .5, .5), rect(-24.6, 9.65, .5, .5),
+  warm: [STOVE, LOG_RACK, PORCH_BENCH, rect(-23.25, 6.05, 1.36, 6.4), rect(-22, 11.6, 4.4, 1.36), rect(-18.6, 12.2, 1.0, 1.0),
+    rect(-20.45, 6.05, 1.24, 2.36), rect(-29.43, 7, .7, 3.1), rect(-27.75, -.5, 1.45, 1.45), rect(-26.3, 13.32, 2.4, .8)],
+  refuge: [STOVE, PORCH_BENCH, LONG_BED, NORTH_BED, WINDOW_BED, rect(-24.6, 2.45, .5, .5), rect(-24.6, 9.65, .5, .5), rect(-27.45, -1.37, 2.1, .76),
     ...[1.7, 5.3, 8.9, 12.4].map(z => rect(-28.45, z, 2.6, 2.6)), rect(-18.8, 4.4, 3.2, 2.9), rect(-18.8, 7.6, 3.2, 2.9)],
   aurora: [PORCH_BENCH, LONG_BED, NORTH_BED, WINDOW_BED, rect(-29.35, 6.2, .5, 10.4), rect(-21.2, 3.2, .5, .5), rect(-21.2, 9, .5, .5), rect(-23.4, -1.2, .9, .7)],
 };
@@ -269,6 +270,11 @@ const translateCollider = (wall: ShelterCollider, cabin: BaikalCabinSite): Shelt
 export const BAIKAL_WALLS: readonly ShelterCollider[] = BAIKAL_CABINS.flatMap(cabin => FIRST_CABIN_WALLS.map(wall => translateCollider(wall, cabin)));
 export const BAIKAL_FURNITURE: readonly ShelterCollider[] = [
   ...BAIKAL_CABINS.flatMap(cabin => CABIN_FURNITURE[cabin.id].map(wall => translateCollider(wall, cabin))),
+  ...BAIKAL_CABINS.flatMap(site => [
+    rect(site.maxX + .55, site.doorMinZ - .27, .54, .54),
+    rect(site.maxX + .55, site.doorMaxZ + .27, .54, .54),
+    rect(site.maxX + 1.7, site.minZ + 6.8, 1.12, 1.12),
+  ]),
   rect(69.7, -191.4, .95, .95), // the aurora room's compact telescope tripod
 ];
 export const BAIKAL_TREES: readonly { x: number; z: number; height: number; seed: number }[] = (() => {
