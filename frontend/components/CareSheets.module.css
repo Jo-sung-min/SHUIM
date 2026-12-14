@@ -1,3 +1,12 @@
+/* 기본 네 칸은 2×2 스프라이트 한 장을 공유한다. */
+.careSprite {
+  display: block; width: clamp(42px, 13.5vw, 60px); aspect-ratio: 1;
+  background: url("/care/icons-v1.webp") no-repeat 0 0 / 200% 200%;
+  filter: drop-shadow(0 3px 2px color-mix(in srgb, var(--tone) 24%, transparent));
+}
+/* 날개까지 포함한 하트는 다른 아이콘보다 가로로 길다. */
+.careSprite[data-icon="heart"] { scale: 1.15; }
+
 /* 나를 위한 시간: 추가 시트의 줄 아이콘, 숨 고르기 원 */
 .pickIcon { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 12px; background: var(--surface-2); color: var(--text); }
 .pickIcon svg { width: 20px; height: 20px; }

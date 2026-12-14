@@ -22,7 +22,8 @@ class LocalMomentTest {
     private static void assertThreeWarmParagraphs(Moment m) {
         assertEquals(3, m.lines().size());
         for (String line : m.lines()) {
-            assertTrue(line.chars().filter(ch -> ch == '.').count() >= 3, line);
+            assertTrue(line.length() <= 65 && !line.isBlank(), line);
+            assertEquals(1, line.chars().filter(ch -> ch == '.').count(), line);
             assertFalse(line.endsWith("요."), line);
             assertFalse(line.contains("해 봐") || line.contains("해보는"), line);
         }
@@ -34,22 +35,21 @@ class LocalMomentTest {
         Moment m = TodayService.localPraise(req("praise", Map.of(), RECENT, List.of("오늘 운동")));
         assertThreeWarmParagraphs(m);
         assertTrue(m.lines().get(0).contains("오늘 운동"));
-        assertTrue(m.lines().get(2).contains("오늘 운동"));
+        assertEquals(1, m.lines().stream().filter(l -> l.contains("오늘 운동")).count());
         assertFalse(m.toString().contains("오래전 산책") || m.toString().contains("예전에 일찍 잠"));
         assertFalse(m.toString().contains("오래전 불안했던 일"));
     }
 
     @Test
-    void loveStartsWithTodayAndDatesRelatedHistory() {
+    void loveListensToTodaysWordsWithoutTurningThemIntoAnAchievement() {
         Moment m = TodayService.localLove(req("love", Map.of("mind", new Entry(3, null, "오늘은 마음이 편안해")), RECENT, List.of("책 읽기")));
         assertThreeWarmParagraphs(m);
-        assertTrue(m.title().contains("자격"));
+        assertFalse(m.toString().contains("자격"));
         assertTrue(m.lines().get(0).contains("오늘은 마음이 편안해"));
-        assertTrue(m.lines().get(0).contains("책 읽기"));
+        assertFalse(m.toString().contains("책 읽기"));
         assertFalse(m.lines().get(0).contains("걱정") || m.lines().get(0).contains("불안"));
-        assertTrue(m.lines().get(1).contains("2026-10-25"));
-        assertTrue(m.lines().get(1).contains("지난날의 걱정"));
-        assertTrue(m.lines().get(2).contains("사랑받을 자격"));
+        assertFalse(m.toString().contains("지난날의 걱정"));
+        assertTrue(m.lines().get(2).contains("소중해"));
     }
 
     @Test
@@ -64,6 +64,27 @@ class LocalMomentTest {
                 assertFalse(m.toString().contains("기록이 적") || m.toString().contains("기록이 많지"));
             }
         }
+    }
+
+    @Test
+    void scoreAloneDoesNotImplyAMoodOrAnAchievement() {
+        var today = Map.of("mind", new Entry(-4, null, null));
+        Moment praise = TodayService.localPraise(req("praise", today, RECENT, List.of()));
+        Moment love = TodayService.localLove(req("love", today, RECENT, List.of()));
+        assertTrue(praise.lines().getFirst().contains("점수"));
+        for (Moment m : List.of(praise, love)) {
+            assertThreeWarmParagraphs(m);
+            assertFalse(m.toString().matches(".*(불안|힘들|산책|걱정|버텼).*"));
+        }
+    }
+
+    @Test
+    void longNotesKeepASingleShortExcerptIncludingWholeEmoji() {
+        String note = "가".repeat(35) + "🌿" + "나".repeat(56);
+        var today = Map.of("mind", new Entry(1, null, note));
+        Moment m = TodayService.localLove(req("love", today, RECENT, List.of()));
+        assertThreeWarmParagraphs(m);
+        assertTrue(m.lines().getFirst().contains("🌿…"));
     }
 
     @Test

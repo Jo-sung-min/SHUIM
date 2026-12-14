@@ -2,9 +2,9 @@
 
 /**
  * 홈 "나를 위한 시간" 등록부.
- * - 기본 4칸(정리·칭찬·사랑·분석)은 AI 호출이라 홈이 직접 다루고(ai 종류), 여기서는 모양·순서만 정한다.
+ * - 기본 4칸은 정리·칭찬·사랑(AI)과 흐름(/flow)이다.
  * - 그 밖의 칸은 카탈로그(CARE_CATALOG)에서 사용자가 "추가하기"로 고른다. 종류:
- *     link   — 앱 안 화면으로 이동 (흐름 보기 /flow, 메모·목표·일정·외침·위로)
+ *     link   — 앱 안 화면으로 이동 (메모·목표·일정·외침·위로 등)
  *     breath — 1분 숨 고르기 시트
  *   카탈로그의 ai 종류(분석하기)는 기본 칸과 같은 AI 호출로 홈이 처리한다.
  *   새 종류를 더하려면 CareKind 에 추가하고 홈의 runCare 에서 처리하면 된다.
@@ -15,12 +15,12 @@ import { todayKey } from "./dates";
 
 export type CareTone = "briefing" | "praise" | "love" | "review" | "mint" | "plum";
 export type CareKind = "ai" | "link" | "breath";
-export type CareIconName = "sparkle" | "star" | "heart" | "note" | "flag" | "calendar" | "bubble" | "reels" | "chart" | "lotus" | "leaf" | "book";
+export type CareIconName = "diary" | "star" | "heart" | "note" | "flag" | "calendar" | "bubble" | "reels" | "boat" | "lotus" | "leaf" | "book";
 
 export interface CareAction {
   id: string;
   label: string;
-  /** 추가하기 시트에 보이는 한 줄 설명 */
+  /** 홈 버튼과 추가하기 시트의 한 줄 설명 */
   desc: string;
   kind: CareKind;
   icon: CareIconName;
@@ -29,12 +29,12 @@ export interface CareAction {
   href?: string;
 }
 
-/** 기본 4칸 (순서 고정, 뺄 수 없음). 실제 동작은 app/page.tsx 의 press() */
+/** 기본 4칸 (순서 고정, 뺄 수 없음) */
 export const CARE_BUILTIN: CareAction[] = [
-  { id: "briefing", label: "정리하기", desc: "오늘 기록을 AI 가 한 번 정리해요", kind: "ai", icon: "sparkle", tone: "briefing" },
-  { id: "praise", label: "나 잘하고 있는거지?", desc: "오늘의 나를 칭찬하는 말", kind: "ai", icon: "star", tone: "praise" },
-  { id: "love", label: "그냥.. 사랑해줘", desc: "나를 사랑하는 법 한 가지", kind: "ai", icon: "heart", tone: "love" },
-  { id: "flow", label: "흐름 보기", desc: "최근 7·14·30일의 마음 흐름", kind: "link", icon: "chart", tone: "review", href: "/flow" },
+  { id: "briefing", label: "정리하기", desc: "오늘 기록을 AI가 하루 한 번 정리해요", kind: "ai", icon: "diary", tone: "briefing" },
+  { id: "praise", label: "칭찬받기", desc: "오늘의 나를 칭찬하는 말", kind: "ai", icon: "star", tone: "praise" },
+  { id: "love", label: "사랑받기", desc: "나를 있는 그대로 아껴 주는 말", kind: "ai", icon: "heart", tone: "love" },
+  { id: "flow", label: "흐름보기", desc: "최근 7·14·30일의 마음 흐름", kind: "link", icon: "boat", tone: "review", href: "/flow" },
 ];
 
 /** 추가할 수 있는 칸 */

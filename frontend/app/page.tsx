@@ -66,15 +66,11 @@ function HomeHeader() {
   </header>;
 }
 
-/** 나를 위한 시간 한 칸. 기본 4칸은 AI 상태에서, 추가한 칸은 lib/care 의 오늘 기록에서 done 을 정한다 (안 했으면 빨간 점) */
-interface CareTile { action: CareAction; label: string; done: boolean; on: boolean; busy: boolean; disabled: boolean; aria: string; onPress: () => void }
+/** AI 응답 또는 오늘의 사용 기록으로 완료 여부를 정한다. */
+interface CareTile { action: CareAction; label: string; done: boolean; on: boolean; busy: boolean; disabled: boolean; onPress: () => void }
 
 const KKOMI_PRAISE_WAITING = ["잠깐, 소매 좀 걷고.", "해 주고 싶은 말이 있어. 어떻게 말할지 고르는 중이야."];
 const KKOMI_LOVE_WAITING = ["이리 와 봐. 자리 좀 만들게.", "…응. 네 얘기 듣고 있어."];
-const MOMENTS: Record<MomentMode, { label: string; heading: string }> = {
-  praise: { label: "나 잘하고 있는거지?", heading: "오늘의 칭찬" },
-  love: { label: "그냥.. 사랑해줘", heading: "오늘의 사랑" },
-};
 
 export default function HomePage() {
   const [today, refreshToday] = useCurrentDay();
@@ -250,12 +246,11 @@ export default function HomePage() {
   const briefingShown = Boolean(d && !open && !reviewOpen);
   // 지금 화면에 보이는 결과의 출처 (없으면 안내 줄도 없음)
   const shownSource: "ai" | "local" | null = open && openMoment ? openMoment.source : reviewOpen && review ? review.source : briefingShown ? briefing!.source : null;
-  // 기본 4칸: AI 상태(오늘 캐시)로 done/busy 를 정한다
-  const aiState: Record<string, { done: boolean; on: boolean; aria: string; busyLabel: string; doneLabel?: string }> = {
-    briefing: { done: Boolean(briefing), on: false, aria: "오늘의 나 정리", busyLabel: "정리 중…", doneLabel: "정리 완료" },
-    praise: { done: Boolean(moments.praise), on: open === "praise", aria: MOMENTS.praise.heading, busyLabel: "좋은 점 찾는 중…" },
-    love: { done: Boolean(moments.love), on: open === "love", aria: MOMENTS.love.heading, busyLabel: "마음 담는 중…" },
-    review: { done: Boolean(review), on: reviewOpen, aria: "메모로 나를 분석", busyLabel: "분석 중…" },
+  const aiState: Record<string, { done: boolean; on: boolean; busyLabel: string; doneLabel?: string }> = {
+    briefing: { done: Boolean(briefing), on: false, busyLabel: "정리 중…", doneLabel: "정리 완료" },
+    praise: { done: Boolean(moments.praise), on: open === "praise", busyLabel: "찾는 중…" },
+    love: { done: Boolean(moments.love), on: open === "love", busyLabel: "담는 중…" },
+    review: { done: Boolean(review), on: reviewOpen, busyLabel: "분석 중…" },
   };
   const runCare = (action: CareAction) => {
     if (action.kind === "ai") { press(action.id as Mode); return; }
@@ -271,13 +266,13 @@ export default function HomePage() {
       const s = aiState[action.id];
       const busy = loading === action.id;
       return {
-        action, done: s.done, on: s.on, busy, aria: s.aria,
+        action, done: s.done, on: s.on, busy,
         label: busy ? s.busyLabel : s.done && s.doneLabel ? s.doneLabel : action.label,
         disabled: loading !== null || (action.id === "briefing" && s.done),
         onPress: () => press(action.id as Mode),
       };
     }
-    return { action, label: action.label, done: Boolean(careDone[action.id]), on: false, busy: false, disabled: false, aria: action.desc, onPress: () => runCare(action) };
+    return { action, label: action.label, done: Boolean(careDone[action.id]), on: false, busy: false, disabled: false, onPress: () => runCare(action) };
   };
   const care: CareTile[] = [
     ...CARE_BUILTIN.map(tileOf),
@@ -323,7 +318,7 @@ export default function HomePage() {
           </div>
           <div className={styles.care}>
             <div className={styles.careGrid}>
-              {care.map(({ action, label, done, on, busy, disabled, aria, onPress }) => {
+              {care.map(({ action, label, done, on, busy, disabled, onPress }) => {
                 const fresh = !done && !busy; // 오늘 아직 안 눌렀으면 빨간 점
                 return (
                   <button
@@ -334,10 +329,10 @@ export default function HomePage() {
                     onClick={onPress}
                     aria-pressed={action.kind === "ai" && action.id !== "briefing" ? on : undefined}
                     aria-busy={busy}
-                    aria-label={fresh ? `${aria} · 오늘 아직 안 했어요` : aria}
+                    aria-description={busy ? action.label : `${action.desc}. ${fresh ? "오늘 아직 안 했어요" : "오늘 완료했어요"}`}
                     title={action.id === "briefing" && done ? "오늘 정리 완료 · 하루 한 번" : undefined}
                   >
-                    <span className={styles.careIcon}><CareIcon name={action.icon} /></span>
+                    <span className={styles.careIcon} aria-hidden="true"><CareIcon name={action.icon} /></span>
                     <span className={styles.careLabel}>{label}</span>
                     {fresh && <span className={styles.careDot} aria-hidden="true" />}
                     {done && !busy && <span className={styles.careCheck} aria-hidden="true"><IconCheck /></span>}
@@ -376,11 +371,11 @@ export default function HomePage() {
               <span className="tiny muted">{fmtRelative(openMoment.generatedAt)}</span>
             </div>
             <h3><Highlighted text={openMoment.data.title} fallback="none" /></h3>
-            <ul className="brief-list">
+            <div className="moment-letter">
               {openMoment.data.lines.map((l, i) => (
-                <li key={i}><span><Highlighted text={l} fallback="none" /></span></li>
+                <p key={i}><Highlighted text={l} fallback="none" /></p>
               ))}
-            </ul>
+            </div>
             {/* 마지막 한마디는 문장 자체가 위로라 통째로 형광펜. AI 가 일부만 ==표시== 해도 중간에서 끊기지 않게 표시를 떼고 문장 전체를 칠한다 */}
             {openMoment.data.closing && <p className="closing"><mark className="hl">{stripHighlights(openMoment.data.closing)}</mark></p>}
             {openMoment.quote && (

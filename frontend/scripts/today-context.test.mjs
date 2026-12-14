@@ -20,6 +20,17 @@ const timestamp = (day, hour = 12) => new Date(2026, 10, day, hour).getTime();
 const records = () => ({ journal: {}, log: {}, memos: [], goals: [], schedule: [] });
 const memo = (id, day, extra = {}) => ({ id, cat: "work", text: id, pinned: false, createdAt: timestamp(day), updatedAt: timestamp(day), ...extra });
 
+test("home care buttons keep their labels, icons and actions in display order", async () => {
+  const care = await readFile(new URL("../lib/care.ts", import.meta.url), "utf8");
+  const buttons = vm.runInNewContext(`${plain(care)}\nCARE_BUILTIN`);
+  assert.deepEqual(Array.from(buttons, ({ label, icon, kind, id, href }) => [label, icon, kind, href ?? id]), [
+    ["정리하기", "diary", "ai", "briefing"],
+    ["칭찬받기", "star", "ai", "praise"],
+    ["사랑받기", "heart", "ai", "love"],
+    ["흐름보기", "boat", "link", "/flow"],
+  ]);
+});
+
 test("today and historical actions stay separated, including days with actions but no journal", () => {
   const data = records();
   data.journal = {
@@ -82,6 +93,52 @@ test("a same-day answer generated before the temporal fix is not reused", () => 
   assert.equal(currentAiResult(current, "2026-11-04"), current);
   assert.equal(currentAiResult(null, "2026-11-04"), null);
   assert.equal(old.data.lines[0], "old answer");
+});
+
+test("a new moment prompt retires only old praise and love, preserving separate companion and account caches", async () => {
+  const source = await readFile(new URL("../lib/storage.ts", import.meta.url), "utf8");
+  const stored = new Map();
+  const localStorage = {
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+    removeItem: (key) => stored.delete(key),
+    get length() { return stored.size; },
+    key: (index) => Array.from(stored.keys())[index],
+  };
+  const api = vm.runInNewContext(
+    plain(source).replace(/^export \{.*\} from .*;\r?\n/gm, "") +
+      "\n({ SESSION_KEY, loadMoments, saveMoment, loadBriefing, loadReview, clearAccountLocal })",
+    { window: { localStorage }, installSyncHooks() {} },
+  );
+  const today = { date: "2026-11-04", contextVersion: AI_CONTEXT_VERSION };
+  const moment = (mode, title) => ({ ...today, mode, data: { title } });
+  const key = "maeum-accel:moments:v1:alice";
+  const old = { praise: moment("praise", "old praise"), love: moment("love", "old love") };
+  stored.set(api.SESSION_KEY, JSON.stringify({ userId: "alice" }));
+  stored.set("maeum-accel:briefing:v1:alice", JSON.stringify({ ...today, data: "briefing" }));
+  stored.set("maeum-accel:review:v1:alice", JSON.stringify({ ...today, data: "review" }));
+  for (const stale of [{ ...old, kkomi: old }, { promptVersion: 0, byCompanion: { moru: old, kkomi: old } }]) {
+    stored.set(key, JSON.stringify(stale));
+    assert.deepEqual(json(api.loadMoments("moru")), {});
+    assert.deepEqual(json(api.loadMoments("kkomi")), {});
+    assert.equal(stored.get(key), JSON.stringify(stale), "reading an old answer must not rewrite it");
+    api.saveMoment(moment("praise", "new praise"), "moru");
+    assert.deepEqual(json(api.loadMoments()), { praise: moment("praise", "new praise") });
+    assert.deepEqual(json(api.loadMoments("kkomi")), {});
+  }
+  api.saveMoment(moment("love", "new love"));
+  api.saveMoment(moment("praise", "cat praise"), "kkomi");
+  api.saveMoment(moment("love", "cat love"), "kkomi");
+  assert.deepEqual(json(api.loadMoments("moru")), { praise: moment("praise", "new praise"), love: moment("love", "new love") });
+  assert.deepEqual(json(api.loadMoments("kkomi")), { praise: moment("praise", "cat praise"), love: moment("love", "cat love") });
+  assert.equal(currentAiResult(api.loadBriefing(), today.date).data, "briefing");
+  assert.equal(currentAiResult(api.loadReview(), today.date).data, "review");
+  stored.set(api.SESSION_KEY, JSON.stringify({ userId: "bob" }));
+  assert.deepEqual(json(api.loadMoments()), {});
+  api.saveMoment(moment("love", "bob"));
+  api.clearAccountLocal("alice", "logout");
+  assert.equal(stored.has(key), false);
+  assert.equal(api.loadMoments().love.data.title, "bob");
 });
 
 test("summary dates use the explicit reference day, exclude future records, and keep calendar boundaries", () => {
@@ -181,7 +238,7 @@ function requestHarness(source, { consent = async () => true, network = async ()
   const requests = [];
   const state = {};
   const ctx = {
-    Date, data: records(), companion: { name: "콩이", appearance: "moru" }, inFlight: { current: false }, running: { current: false }, lifecycle: { current: 0 },
+    Date, data: records(), companionRef: { current: { name: "콩이", appearance: "moru" } }, inFlight: { current: false }, running: { current: false }, lifecycle: { current: 0 },
     selection: { current: { sel: "all", range: 7 } }, sel: "all", range: 7,
     todayKey: () => day, refreshToday: () => day, sessionUserId: () => user,
     readTodayRecords: () => latest, loadJournal: () => latest.journal,
@@ -254,6 +311,7 @@ test("an earlier day's record sync finishing last cannot replace the new day's h
   let load = 0;
   const ctx = {
     today: day, todayKey: () => day, sessionUserId: () => "test-user", currentAiResult,
+    companionRef: { current: { name: "콩이", appearance: "moru" } },
     fetchMe: async () => null, syncRecords: () => (++load === 1 ? oldSync.promise : newSync.promise),
     readTodayRecords: () => ({ day }), loadBriefing: () => null, loadMoments: () => ({}), loadReview: () => null,
     setData: (value) => applied.push(value.day), setError: () => {}, setBriefing: () => {}, setMoments: () => {},

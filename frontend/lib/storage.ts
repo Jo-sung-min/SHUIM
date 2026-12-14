@@ -439,18 +439,22 @@ export function clearBriefing() {
 /* ---------- 칭찬/사랑하기 캐시 (모드별 하루 1개) ---------- */
 
 type MomentCache = Partial<Record<MomentMode, Moment>>;
-type StoredMoments = MomentCache & { kkomi?: MomentCache };
+// 정리·분석의 문맥 버전과 별개로, 칭찬·사랑의 작성 지침이 바뀌면 이전 답변만 건너뛴다.
+const MOMENT_PROMPT_VERSION = 2;
+type StoredMoments = { promptVersion: number; byCompanion: { moru?: MomentCache; kkomi?: MomentCache } };
+function readStoredMoments(): StoredMoments {
+  const saved = read<StoredMoments | null>(K.moments, null);
+  return saved?.promptVersion === MOMENT_PROMPT_VERSION && saved.byCompanion
+    ? saved : { promptVersion: MOMENT_PROMPT_VERSION, byCompanion: {} };
+}
 export function loadMoments(appearance?: string): MomentCache {
-  const saved = read<StoredMoments>(K.moments, {});
-  return appearance === "kkomi" ? saved.kkomi ?? {} : saved;
+  return readStoredMoments().byCompanion[appearance === "kkomi" ? "kkomi" : "moru"] ?? {};
 }
 export function saveMoment(m: Moment, appearance?: string) {
-  const saved = read<StoredMoments>(K.moments, {});
-  if (appearance === "kkomi") {
-    write(K.moments, { ...saved, kkomi: { ...saved.kkomi, [m.mode]: m } });
-  } else {
-    write(K.moments, { ...saved, [m.mode]: m });
-  }
+  const saved = readStoredMoments();
+  const key = appearance === "kkomi" ? "kkomi" : "moru";
+  saved.byCompanion[key] = { ...saved.byCompanion[key], [m.mode]: m };
+  write(K.moments, saved);
 }
 export function clearMoments() {
   try {

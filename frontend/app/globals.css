@@ -366,6 +366,8 @@ svg.cat-ico { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
 .moment .head, .review .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .moment .head .label, .review .head .label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--text-2); }
 .moment .head .label svg { width: 16px; height: 16px; }
+.moment-letter { display: grid; gap: 8px; }
+.moment-letter p { margin: 0; font-size: 16px; line-height: 1.7; word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 .moment h3, .review h3 { margin: 0 0 12px; font-size: 18px; font-weight: 800; line-height: 1.35; letter-spacing: -0.02em; word-break: keep-all; }
 .moment .closing, .review .closing { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 15px; font-weight: 600; word-break: keep-all; }
 .review .sub-title { font-size: 13px; font-weight: 700; color: var(--text-2); margin: 14px 0 8px; }

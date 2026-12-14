@@ -55,6 +55,7 @@ class TodayPhilosophyTest {
         assertTrue(system.getValue().contains("사용자의 기록과도 구분해"));
         assertTrue(system.getValue().contains("정확한 발언처럼 따옴표로 직접 인용하지 마"));
         assertTrue(system.getValue().contains("기존 3문단 순서와 JSON 형식"));
+        assertTrue(system.getValue().contains("본문에는 명언을 인용하거나 해설하지 마"));
         assertTrue(user.getValue().contains(QUOTE.text()));
         assertTrue(user.getValue().indexOf("오늘 산책") < user.getValue().indexOf("[함께 읽을 철학 문장"));
         assertEquals("ai", result.get("source"));
@@ -76,6 +77,18 @@ class TodayPhilosophyTest {
     }
 
     @Test
+    void malformedLetterFallsBackToTodaysFactsInsteadOfDisplayingJson() {
+        configureAi("love");
+        when(claude.complete(anyString(), anyInt(), anyString(), anyString()))
+            .thenReturn("{\"title\":\"t\",\"lines\":[\"a\",{},\"c\"],\"closing\":\"d\"}");
+        Map<String, Object> result = service.run(request("love", "따뜻한 차 한 잔"));
+        assertEquals("local", result.get("source"));
+        assertTrue(((Moment) result.get("moment")).lines().getFirst().contains("따뜻한 차 한 잔"));
+        assertNull(service.parseMoment("{\"title\":\"t\",\"lines\":[\"a\"],\"closing\":\"d\"}"));
+        assertNull(service.parseMoment("{\"title\":\"t\",\"lines\":[\"a\",\"b\",\"c\"],\"closing\":\"  \"}"));
+    }
+
+    @Test
     void noApprovedQuotePreservesTheExistingAnswerWithoutInventingAReference() {
         configureAi("love");
         when(quotes.randomApproved()).thenReturn(Optional.empty());
@@ -94,10 +107,10 @@ class TodayPhilosophyTest {
         assertEquals("local", result.get("source"));
         Moment moment = (Moment) result.get("moment");
         assertEquals(3, moment.lines().size());
-        assertTrue(moment.lines().get(0).contains("오늘 산책"));
-        assertTrue(moment.lines().get(1).contains("풀어 쓴 문장"));
-        assertTrue(moment.lines().get(1).contains(QUOTE.text()));
-        assertFalse(moment.lines().get(0).contains(QUOTE.text()));
+        assertTrue(moment.lines().getFirst().contains(mode.equals("love") ? "오늘의 마음" : "오늘 산책"));
+        assertEquals(QUOTE.text(), ((Map<?, ?>) result.get("quote")).get("text"));
+        assertFalse(moment.toString().contains(QUOTE.text()));
+        assertFalse(moment.toString().contains(QUOTE.author()));
         verify(claude, never()).complete(anyString(), anyInt(), anyString(), anyString());
     }
 

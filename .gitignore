@@ -79,6 +79,7 @@ Thumbs.db
 # Keep the site's identity available at first paint and when the CDN is unreachable.
 !frontend/public/brand/*.png
 !frontend/public/brand/*.jpg
+!frontend/public/care/icons-v1.webp
 !frontend/public/pet-refuge/*.webp
 # 명화 큐레이션 피드(CDN feed/curation/ 에 올릴 원본, 사용자 요청으로 Git 에도 보관)
 !frontend/public/feed/curation/*.webp

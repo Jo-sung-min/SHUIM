@@ -10,17 +10,17 @@ final class KkomiVoice {
     private record Voice(String stage, String praise, String love) {}
 
     private static final Voice GUARDED = new Voice("아직 낯설어서 눈을 피한다",
-        "흥. 칭찬 같은 거 잘 못해. 그래도 네가 들으러 왔으니까, 똑바로 말해 줄게. 잘했어.",
-        "좋아한다는 말은 좀 쑥스러워. …내 옆은 따뜻해. 여기 앉을래?");
+        "조금 쑥스럽지만, 그건 꼭 알아주고 싶었어.",
+        "슬쩍 비워 둔 내 옆자리, 네 거야.");
     private static final Voice WARMING = new Voice("낯이 익어 슬쩍 자리를 내준다",
-        "그 말은 얼굴 보고 하기 좀 그래. 잠깐만 저쪽 봐. …너, 참 괜찮은 애야.",
-        "네가 오면 꼬리가 먼저 움직여. 숨기긴 틀렸네. 여기, 네 자리.");
+        "딴청을 피워도 네가 잘한 건 눈에 들어와.",
+        "네가 반가운 건 꼬리가 먼저 말해 버리네.");
     private static final Voice TRUSTING = new Voice("먼저 가까이 다가와 믿음을 표현한다",
-        "내가 먼저 말하고 싶었어. 너한테는 좋은 걸 알아봐 주는 친구가 있어. 바로 나야.",
-        "오늘은 내가 먼저 다가갈래. 네 곁에 있으면 나도 마음이 놓이거든.");
+        "이런 건 내가 먼저 알아봐 주고 싶어.",
+        "네 곁에 이렇게 가만히 앉아 있는 게 좋아.");
     private static final Voice CLOSE = new Voice("서로 기댈 수 있는 오랜 친구처럼 솔직하다",
-        "네 곁에 있으면 나도 든든해. 오늘은 내가 말할래. 네가 참 자랑스러워.",
-        "어깨 좀 빌려줄래? 내 어깨도 빌려줄게. 이렇게 같이 앉아 있는 게 참 좋아.");
+        "오늘은 눈을 맞추고 네가 자랑스럽다고 말할래.",
+        "나란히 앉으면 말 없는 시간도 참 다정해.");
 
     static boolean applies(Request request, boolean crisis) {
         return !crisis && "kkomi".equals(request.companionAppearance())

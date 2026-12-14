@@ -1,27 +1,29 @@
 "use client";
 
-import { useEffect, useState, type SVGProps } from "react";
+import { useEffect, useState } from "react";
 import { Sheet } from "./ui";
 import { CARE_CATALOG, type CareIconName } from "@/lib/care";
-import { IconBook, IconBubble, IconCalendar, IconChart, IconCheck, IconFlag, IconHeart, IconLeaf, IconLotus, IconNote, IconReels, IconSparkle, IconStar } from "./Icons";
+import { IconBook, IconBubble, IconCalendar, IconCheck, IconFlag, IconLeaf, IconLotus, IconNote, IconReels } from "./Icons";
 import styles from "./CareSheets.module.css";
 
-const ICONS: Record<CareIconName, (p: SVGProps<SVGSVGElement>) => React.JSX.Element> = {
-  sparkle: IconSparkle, star: IconStar, heart: IconHeart, note: IconNote, flag: IconFlag, calendar: IconCalendar,
-  bubble: IconBubble, reels: IconReels, chart: IconChart, lotus: IconLotus, leaf: IconLeaf, book: IconBook,
+const ICONS = {
+  diary: "left top", star: "right top", heart: "left bottom", boat: "right bottom",
+  note: IconNote, flag: IconFlag, calendar: IconCalendar, bubble: IconBubble,
+  reels: IconReels, lotus: IconLotus, leaf: IconLeaf, book: IconBook,
 };
 
-/** lib/care.ts 의 아이콘 이름 → 선형 아이콘 */
-export function CareIcon({ name, ...p }: { name: CareIconName } & SVGProps<SVGSVGElement>) {
-  const Icon = ICONS[name] ?? IconSparkle;
-  return <Icon {...p} />;
+export function CareIcon({ name }: { name: CareIconName }) {
+  const Icon = ICONS[name];
+  return typeof Icon === "string"
+    ? <span className={styles.careSprite} data-icon={name} style={{ backgroundPosition: Icon }} aria-hidden="true" />
+    : <Icon />;
 }
 
 /** "나를 위한 시간" 에 칸 추가/빼기 */
 export function CareAddSheet({ open, selected, onToggle, onClose }: { open: boolean; selected: string[]; onToggle: (id: string) => void; onClose: () => void }) {
   return (
     <Sheet open={open} onClose={onClose} title="나를 위한 시간 추가">
-      <p className="tiny muted" style={{ margin: "0 2px 12px" }}>정리·칭찬·사랑·분석 옆에 둘 칸을 골라요. 오늘 아직 안 한 칸에는 빨간 점이 와요.</p>
+      <p className="tiny muted" style={{ margin: "0 2px 12px" }}>정리·칭찬·사랑·흐름 아래에 둘 칸을 골라요. 오늘 아직 안 한 칸에는 빨간 점이 보여요.</p>
       <div className="stack" style={{ gap: 8 }}>
         {CARE_CATALOG.map((a) => {
           const on = selected.includes(a.id);

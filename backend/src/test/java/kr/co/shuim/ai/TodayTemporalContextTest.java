@@ -38,7 +38,7 @@ class TodayTemporalContextTest {
         String response = switch (mode) {
             case "briefing" -> "{\"headline\":\"h\",\"momentum\":{\"direction\":\"flat\",\"text\":\"m\"},\"highlights\":[]}";
             case "review" -> "{\"headline\":\"h\",\"cautions\":[],\"changes\":[]}";
-            default -> "{\"title\":\"t\",\"lines\":[\"l\"],\"closing\":\"c\"}";
+            default -> "{\"title\":\"t\",\"lines\":[\"a\",\"b\",\"c\"],\"closing\":\"d\"}";
         };
         when(claude.complete(anyString(), anyInt(), anyString(), anyString())).thenReturn(response);
         Request b = request(mode, Map.of("mind", new Entry(2, null, "오늘의 마음")), List.of("오늘의 운동"),
